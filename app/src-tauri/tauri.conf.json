@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SideStep",
+  "version": "0.1.0",
+  "identifier": "app.sidestep.client",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "SideStep",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 940,
+        "minHeight": 640,
+        "decorations": false,
+        "resizable": true,
+        "center": true,
+        "backgroundColor": "#06070c"
+      }
+    ],
+    "withGlobalTauri": true,
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": ["binaries/sing-box.exe", "binaries/rules"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3OUIxM0ExRTQ3RjdCRDYKUldUV2UzL2tvUk9iNStsOTQ0RU5XanVaVDI0RUFNOG9TbmtpTlRxdVhiS1hRd1BIRE83aEkzMTkK",
+      "endpoints": [
+        "https://github.com/OWNER/sidestep/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

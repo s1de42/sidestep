@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SideStep — трафик</title>
+<script>
+  (function(){
+    try{
+      var p = localStorage.getItem('sidestep.theme') || 'black';
+      var t = p === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'black') : p;
+      document.documentElement.dataset.theme = t;
+      var accent = localStorage.getItem('sidestep.accent');
+      if (accent) document.documentElement.style.setProperty('--accent', accent);
+    }catch(e){}
+  })();
+</script>
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#000;--panel:#0a0a0b;--panel-2:#0f0f11;--raise:#131316;
+    --line:#1e1e22;--line-2:#2a2a2f;--text:#f2f2f4;--muted:#8b8b93;--dim:#5c5c64;
+    --accent:#fff;--accent-ink:#000;--ok:#2fd27b;--warn:#e3b341;--bad:#ef5a6a;
+    --font:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;
+    --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
+    --dot:rgba(255,255,255,.06);
+  }
+  html[data-theme="dark"]{--bg:#111214;--panel:#161719;--panel-2:#1b1c1f;--raise:#202124;--line:#26272b;--line-2:#34353a;--text:#e9eaec;--muted:#90929a;--dim:#6a6c74;--dot:rgba(255,255,255,.05)}
+  html[data-theme="light"]{color-scheme:light;--bg:#f4f5f7;--panel:#fff;--panel-2:#f7f8fa;--raise:#eef0f3;--line:#e1e3e8;--line-2:#cfd2da;--text:#141519;--muted:#5f626b;--dim:#8c8f98;--dot:rgba(0,0,0,.06)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:var(--font);color:var(--text);background:var(--bg);overflow:hidden;font-size:13px;-webkit-font-smoothing:antialiased}
+  button{background:none;border:0;cursor:pointer;color:inherit;font:inherit}
+  .tw-wrap{height:100vh;display:flex;flex-direction:column;position:relative;overflow:hidden}
+  .bg{position:absolute;inset:0;pointer-events:none;opacity:.8}
+  .bg .dots{position:absolute;inset:0;background-image:radial-gradient(var(--dot) 1px,transparent 1.2px);background-size:18px 18px;-webkit-mask-image:radial-gradient(90% 70% at 50% 40%,#000 30%,transparent 100%);mask-image:radial-gradient(90% 70% at 50% 40%,#000 30%,transparent 100%)}
+  .bg .spot{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle 220px at var(--mx,50%) var(--my,50%),rgba(255,255,255,.045),rgba(255,255,255,.012) 45%,transparent 72%);opacity:0;transition:opacity .35s}
+  body:hover .bg .spot{opacity:1}
+  html[data-theme="light"] .bg .spot{background:radial-gradient(circle 220px at var(--mx,50%) var(--my,50%),rgba(10,12,20,.05),rgba(10,12,20,.015) 45%,transparent 72%)}
+  .bg canvas{position:absolute;inset:0;width:100%;height:100%}
+  .bg::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 50%,transparent 40%,var(--bg) 100%)}
+  .head{height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;padding-left:14px;border-bottom:1px solid var(--line);position:relative;z-index:3;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(8px)}
+  .head .b{display:flex;align-items:center;gap:9px;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+  .head .b svg{width:15px;height:15px;stroke:var(--accent);fill:none;stroke-width:1.7}
+  .win{display:flex;height:100%}
+  .win button{width:44px;height:100%;display:grid;place-items:center;color:var(--muted);transition:.14s}
+  .win button:hover{background:var(--raise);color:var(--text)}
+  .win svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.4}
+  .body{position:relative;z-index:2;flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+  .body::-webkit-scrollbar{width:9px}
+  .body::-webkit-scrollbar-thumb{background:var(--line-2);border:2px solid transparent;background-clip:content-box;border-radius:5px}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .stat{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  .stat .k{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  .stat .v{font-size:19px;font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+  .stat .v small{font-size:10px;color:var(--muted);font-weight:400;margin-left:3px;font-family:var(--font)}
+  .stat.ok .v{color:var(--ok)}
+  .chart{flex:1;min-height:190px;border:1px solid var(--line);border-radius:8px;background:var(--panel);position:relative;overflow:hidden}
+  .chart canvas{position:absolute;inset:0;width:100%;height:100%}
+  .chart .cap{position:absolute;left:12px;top:10px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);z-index:2}
+  .legend{display:flex;gap:14px;font-size:11px;color:var(--muted);position:absolute;right:12px;top:10px;z-index:2}
+  .legend i{display:inline-block;width:9px;height:2px;vertical-align:middle;margin-right:5px}
+  .foot{font-size:10.5px;color:var(--dim);text-align:center;font-family:var(--mono)}
+  .row{display:flex;gap:10px;align-items:center}
+  .badge{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:5px;border:1px solid var(--line-2);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:var(--panel)}
+  .badge.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
+  .badge .d{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .badge.on .d{box-shadow:0 0 8px var(--ok)}
+</style>
+</head>
+<body>
+<div class="tw-wrap">
+  <div class="bg"><div class="dots"></div><div class="spot" id="spot"></div><canvas id="bgCanvas"></canvas></div>
+  <header class="head" data-tauri-drag-region>
+    <div class="b" data-tauri-drag-region>
+      <svg viewBox="0 0 24 24"><path d="M3 17l4-6 3 3 4-7 3 4 4-5"/><path d="M3 21h18"/></svg>
+      SideStep · Трафик
+    </div>
+    <div class="win">
+      <button id="winClose" title="Закрыть"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <div class="row">
+      <span class="badge" id="twState"><span class="d"></span><span id="twStateText">Не подключено</span></span>
+      <span style="font-size:11.5px;color:var(--dim);font-family:var(--mono)" id="twServer">—</span>
+      <span style="flex:1"></span>
+      <span style="font-size:11px;color:var(--dim)">Обновляется каждую секунду</span>
+    </div>
+
+    <div class="grid">
+      <div class="stat"><div class="k">Загрузка</div><div class="v" id="twDown">0.0 <small>Мбит/с</small></div></div>
+      <div class="stat"><div class="k">Отдача</div><div class="v" id="twUp">0.0 <small>Мбит/с</small></div></div>
+      <div class="stat ok"><div class="k">Всего принято</div><div class="v" id="twTotalDown">0 B</div></div>
+      <div class="stat"><div class="k">Всего отдано</div><div class="v" id="twTotalUp">0 B</div></div>
+    </div>
+
+    <div class="chart">
+      <div class="cap">Скорость за последние 3 минуты</div>
+      <div class="legend"><span><i style="background:var(--ok)"></i>Загрузка</span><span><i style="background:var(--accent)"></i>Отдача</span></div>
+      <canvas id="chart"></canvas>
+    </div>
+
+    <div class="row">
+      <div class="stat" style="flex:1"><div class="k">Сессия</div><div class="v" id="twSession">00:00</div></div>
+      <div class="stat" style="flex:1"><div class="k">Средняя скорость</div><div class="v" id="twAvg">0.0 <small>Мбит/с</small></div></div>
+      <div class="stat" style="flex:1"><div class="k">Пик</div><div class="v" id="twPeak">0.0 <small>Мбит/с</small></div></div>
+    </div>
+
+    <div class="foot" id="twFoot">—</div>
+  </div>
+</div>
+<script src="traffic.js"></script>
+</body>
+</html>

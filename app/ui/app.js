@@ -1,0 +1,1769 @@
+'use strict';
+
+/* ============================================================
+   SideStep VPN — UI bridge
+   Works inside Tauri (real core) and in a browser (demo mode).
+   ============================================================ */
+
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const app = $('#app');
+
+const TAURI = window.__TAURI__;
+const invoke = TAURI && TAURI.core ? TAURI.core.invoke : null;
+const tauriWin = TAURI && TAURI.window ? TAURI.window.getCurrentWindow() : null;
+const DEMO = !invoke;
+
+const DEFAULT_SETTINGS = {
+  theme: 'black',
+  accent: '#ffffff',
+  port: 20808,
+  dns: 'cloudflare',
+  mode: 'smart',
+  tun: false,
+  systemProxy: true,
+  killSwitch: false,
+  killSwitchExit: false,
+  killSwitchApps: [],
+  autostart: false,
+  autoConnect: false,
+  minimizeToTray: true,
+  ipv6: true,
+  adblock: true,
+  bypassRu: true,
+  animations: true,
+  lastServer: null
+};
+
+const MODE_HINTS = {
+  smart:  'Сайты и приложения из списков идут по своим правилам, <b>остальное — через VPN</b>.',
+  apps:   'Через VPN идут <b>только выбранные сайты и приложения</b>, остальное — напрямую. Нужен системный прокси; программы, которые его игнорируют, настраиваются отдельно.',
+  global: 'Весь трафик идёт через VPN. Правила ниже <b>игнорируются</b>.',
+  direct: 'VPN подключён, но трафик идёт <b>напрямую</b>. Полезно для локальных сервисов.'
+};
+
+const TRUSTED_ACCENTS = new Set(['#ffffff', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6', '#141519']);
+function isTrustedAccent(v){
+  return TRUSTED_ACCENTS.has(String(v || '').toLowerCase()) || /^#[0-9a-f]{6}$/i.test(String(v || ''));
+}
+
+let S = {
+  settings: { ...DEFAULT_SETTINGS },
+  servers: [],
+  rules: [],
+  connection: { state: 'off', serverId: null, since: null, down: 0, up: 0, error: null },
+  coreVersion: '',
+  dataDir: '',
+  running: false
+};
+
+// Set by a GitHub release build: the updater plugin is configured in the app
+// and points at https://github.com/<owner>/sidestep/releases.
+const UPDATER_URL = 'https://github.com/OWNER/sidestep/releases/latest';
+const UPDATER_LABEL = 'GitHub · sidestep';
+const UPDATES_ENABLED = UPDATER_URL.indexOf('OWNER') === -1;
+
+let selectedId = null;
+let onlyFav = false;
+let query = '';
+let lastState = 'off';
+let lastErrorShown = '';
+let prevTraffic = { down: 0, up: 0, at: 0 };
+let speeds = { down: 0, up: 0 };
+let chartHistory = new Array(34).fill(0);
+let polling = false;
+let busy = false;
+let bgRunning = false;
+let trafficChannel = null;
+
+/* ---------------- helpers ---------------- */
+function clone(x){ return JSON.parse(JSON.stringify(x)); }
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function esc(v){
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function errText(e){
+  if (!e) return 'Неизвестная ошибка';
+  if (typeof e === 'string') return e;
+  if (e.message) return e.message;
+  try { return JSON.stringify(e); } catch (_) { return String(e); }
+}
+function toast(msg){
+  $('#toastText').textContent = msg;
+  $('#toast').classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => $('#toast').classList.remove('show'), 2600);
+}
+function fmtTime(s){
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
+  return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+}
+
+/* ---------------- flags ---------------- */
+const FLAG_RE = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/;
+const FLAG_RE_G = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g;
+
+const NAME_TO_CODE = {
+  'нидерланды': 'NL', 'нидерланд': 'NL', 'netherlands': 'NL', 'holland': 'NL',
+  'германия': 'DE', 'germany': 'DE', 'deutschland': 'DE',
+  'великобритания': 'GB', 'британия': 'GB', 'united kingdom': 'GB', 'england': 'GB',
+  'сша': 'US', 'usa': 'US', 'united states': 'US', 'америка': 'US',
+  'канада': 'CA', 'canada': 'CA',
+  'франция': 'FR', 'france': 'FR',
+  'италия': 'IT', 'italy': 'IT',
+  'испания': 'ES', 'spain': 'ES',
+  'швейцария': 'CH', 'switzerland': 'CH',
+  'швеция': 'SE', 'sweden': 'SE',
+  'норвегия': 'NO', 'norway': 'NO',
+  'финляндия': 'FI', 'finland': 'FI',
+  'дания': 'DK', 'denmark': 'DK',
+  'польша': 'PL', 'poland': 'PL',
+  'турция': 'TR', 'turkey': 'TR', 'türkiye': 'TR',
+  'япония': 'JP', 'japan': 'JP',
+  'сингапур': 'SG', 'singapore': 'SG',
+  'гонконг': 'HK', 'hong kong': 'HK',
+  'корея': 'KR', 'korea': 'KR',
+  'китай': 'CN', 'china': 'CN',
+  'индия': 'IN', 'india': 'IN',
+  'австралия': 'AU', 'australia': 'AU',
+  'бразилия': 'BR', 'brazil': 'BR',
+  'аргентина': 'AR', 'argentina': 'AR',
+  'мексика': 'MX', 'mexico': 'MX',
+  'израиль': 'IL', 'israel': 'IL',
+  'оаэ': 'AE', 'emirates': 'AE', 'dubai': 'AE',
+  'казахстан': 'KZ', 'kazakhstan': 'KZ',
+  'украина': 'UA', 'ukraine': 'UA',
+  'беларусь': 'BY', 'belarus': 'BY',
+  'молдова': 'MD', 'moldova': 'MD',
+  'румыния': 'RO', 'romania': 'RO',
+  'болгария': 'BG', 'bulgaria': 'BG',
+  'чехия': 'CZ', 'czech': 'CZ',
+  'австрия': 'AT', 'austria': 'AT',
+  'бельгия': 'BE', 'belgium': 'BE',
+  'португалия': 'PT', 'portugal': 'PT',
+  'греция': 'GR', 'greece': 'GR',
+  'ирландия': 'IE', 'ireland': 'IE',
+  'исландия': 'IS', 'iceland': 'IS',
+  'эстония': 'EE', 'estonia': 'EE',
+  'латвия': 'LV', 'latvia': 'LV',
+  'литва': 'LT', 'lithuania': 'LT',
+  'сербия': 'RS', 'serbia': 'RS',
+  'хорватия': 'HR', 'croatia': 'HR',
+  'словения': 'SI', 'slovenia': 'SI',
+  'словакия': 'SK', 'slovakia': 'SK',
+  'венгрия': 'HU', 'hungary': 'HU',
+  'армения': 'AM', 'armenia': 'AM',
+  'грузия': 'GE', 'georgia': 'GE',
+  'азербайджан': 'AZ', 'azerbaijan': 'AZ',
+  'узбекистан': 'UZ', 'uzbekistan': 'UZ',
+  'киргизия': 'KG', 'kyrgyzstan': 'KG',
+  'таджикистан': 'TJ', 'tajikistan': 'TJ',
+  'монголия': 'MN', 'mongolia': 'MN',
+  'таиланд': 'TH', 'thailand': 'TH',
+  'вьетнам': 'VN', 'vietnam': 'VN',
+  'малайзия': 'MY', 'malaysia': 'MY',
+  'индонезия': 'ID', 'indonesia': 'ID',
+  'филиппины': 'PH', 'philippines': 'PH',
+  'пакистан': 'PK', 'pakistan': 'PK',
+  'бангладеш': 'BD', 'bangladesh': 'BD',
+  'шри-ланка': 'LK', 'sri lanka': 'LK',
+  'непал': 'NP', 'nepal': 'NP',
+  'юар': 'ZA', 'south africa': 'ZA',
+  'египет': 'EG', 'egypt': 'EG',
+  'нигерия': 'NG', 'nigeria': 'NG',
+  'кения': 'KE', 'kenya': 'KE',
+  'марокко': 'MA', 'morocco': 'MA',
+  'тунис': 'TN', 'tunisia': 'TN',
+  'алжир': 'DZ', 'algeria': 'DZ',
+  'саудовская аравия': 'SA', 'saudi': 'SA',
+  'катар': 'QA', 'qatar': 'QA',
+  'кувейт': 'KW', 'kuwait': 'KW',
+  'оман': 'OM', 'oman': 'OM',
+  'иордания': 'JO', 'jordan': 'JO',
+  'ливан': 'LB', 'lebanon': 'LB',
+  'ирак': 'IQ', 'iraq': 'IQ',
+  'иран': 'IR', 'iran': 'IR',
+  'новая зеландия': 'NZ', 'new zealand': 'NZ',
+  'чили': 'CL', 'chile': 'CL',
+  'колумбия': 'CO', 'colombia': 'CO',
+  'перу': 'PE', 'peru': 'PE',
+  'венесуэла': 'VE', 'venezuela': 'VE',
+  'эквадор': 'EC', 'ecuador': 'EC',
+  'уругвай': 'UY', 'uruguay': 'UY',
+  'парагвай': 'PY', 'paraguay': 'PY',
+  'боливия': 'BO', 'bolivia': 'BO',
+  'коста-рика': 'CR', 'costa rica': 'CR',
+  'панама': 'PA', 'panama': 'PA',
+  'куба': 'CU', 'cuba': 'CU',
+  'ямайка': 'JM', 'jamaica': 'JM',
+  'гаити': 'HT', 'haiti': 'HT',
+  'гондурас': 'HN', 'honduras': 'HN',
+  'гватемала': 'GT', 'guatemala': 'GT',
+  'сальвадор': 'SV', 'salvador': 'SV',
+  'никарагуа': 'NI', 'nicaragua': 'NI',
+  'белиз': 'BZ', 'belize': 'BZ',
+  'барбадос': 'BB', 'barbados': 'BB',
+  'багамские острова': 'BS', 'bahamas': 'BS',
+  'тринидад': 'TT', 'trinidad': 'TT',
+  'пуэрто-рико': 'PR', 'puerto rico': 'PR',
+  'бермудские острова': 'BM', 'bermuda': 'BM',
+  'гренландия': 'GL', 'greenland': 'GL',
+  'кипр': 'CY', 'cyprus': 'CY',
+  'мальта': 'MT', 'malta': 'MT',
+  'люксембург': 'LU', 'luxembourg': 'LU',
+  'монако': 'MC', 'monaco': 'MC',
+  'андорра': 'AD', 'andorra': 'AD',
+  'лихтенштейн': 'LI', 'liechtenstein': 'LI',
+  'сан-марино': 'SM', 'san marino': 'SM',
+  'ватикан': 'VA', 'vatican': 'VA',
+  'косово': 'XK', 'kosovo': 'XK',
+  'босния и герцеговина': 'BA', 'bosnia': 'BA',
+  'северная македония': 'MK', 'macedonia': 'MK',
+  'черногория': 'ME', 'montenegro': 'ME',
+  'албания': 'AL', 'albania': 'AL',
+  'габон': 'GA', 'gabon': 'GA',
+  'гана': 'GH', 'ghana': 'GH',
+  'сенегал': 'SN', 'senegal': 'SN',
+  'судан': 'SD', 'sudan': 'SD',
+  'эфиопия': 'ET', 'ethiopia': 'ET',
+  'танзания': 'TZ', 'tanzania': 'TZ',
+  'уганда': 'UG', 'uganda': 'UG',
+  'руанда': 'RW', 'rwanda': 'RW',
+  'мозамбик': 'MZ', 'mozambique': 'MZ',
+  'зимбабве': 'ZW', 'zimbabwe': 'ZW',
+  'ботсвана': 'BW', 'botswana': 'BW',
+  'намибия': 'NA', 'namibia': 'NA',
+  'эсватини': 'SZ', 'eswatini': 'SZ',
+  'лесото': 'LS', 'lesotho': 'LS',
+  'маврикий': 'MU', 'mauritius': 'MU',
+  'мадагаскар': 'MG', 'madagascar': 'MG',
+  'сомали': 'SO', 'somalia': 'SO',
+  'джибути': 'DJ', 'djibouti': 'DJ',
+  'эритрея': 'ER', 'eritrea': 'ER',
+  'ливия': 'LY', 'libya': 'LY',
+  'чад': 'TD', 'chad': 'TD',
+  'камерун': 'CM', 'cameroon': 'CM',
+  'мали': 'ML', 'mali': 'ML',
+  'буркина-фасо': 'BF', 'burkina': 'BF',
+  'нигер': 'NE', 'niger': 'NE',
+  'гвинея': 'GN', 'guinea': 'GN',
+  'сьерра-леоне': 'SL', 'sierra leone': 'SL',
+  'либерия': 'LR', 'liberia': 'LR',
+  'того': 'TG', 'togo': 'TG',
+  'бенин': 'BJ', 'benin': 'BJ',
+  'конго': 'CG', 'congo': 'CG',
+  'ангола': 'AO', 'angola': 'AO',
+  'замбия': 'ZM', 'zambia': 'ZM',
+  'малави': 'MW', 'malawi': 'MW',
+  'бурунди': 'BI', 'burundi': 'BI',
+  'коморы': 'KM', 'comoros': 'KM',
+  'сейшелы': 'SC', 'seychelles': 'SC',
+  'мальдивы': 'MV', 'maldives': 'MV',
+  'бутан': 'BT', 'bhutan': 'BT',
+  'мьянма': 'MM', 'myanmar': 'MM',
+  'лаос': 'LA', 'laos': 'LA',
+  'камбоджа': 'KH', 'cambodia': 'KH',
+  'бруней': 'BN', 'brunei': 'BN',
+  'фиджи': 'FJ', 'fiji': 'FJ',
+  'самоа': 'WS', 'samoa': 'WS',
+  'тонга': 'TO', 'tonga': 'TO',
+  'вануату': 'VU', 'vanuatu': 'VU',
+  'соломоновы острова': 'SB', 'solomon': 'SB',
+  'кирибати': 'KI', 'kiribati': 'KI',
+  'маршалловы острова': 'MH', 'marshall': 'MH',
+  'микронезия': 'FM', 'micronesia': 'FM',
+  'палау': 'PW', 'palau': 'PW',
+  'науру': 'NR', 'nauru': 'NR',
+  'тувалу': 'TV', 'tuvalu': 'TV',
+  'макао': 'MO', 'macao': 'MO', 'macau': 'MO',
+  'тайвань': 'TW', 'taiwan': 'TW',
+  'палестина': 'PS', 'palestine': 'PS',
+  'аруба': 'AW', 'aruba': 'AW',
+  'каймановы острова': 'KY', 'cayman': 'KY',
+  'остров мэн': 'IM', 'isle of man': 'IM',
+  'джерси': 'JE', 'jersey': 'JE',
+  'гернси': 'GG', 'guernsey': 'GG',
+  'гибралтар': 'GI', 'gibraltar': 'GI',
+  'фарерские острова': 'FO', 'faroe': 'FO',
+  'свальбард': 'SJ', 'svalbard': 'SJ',
+  'реюньон': 'RE', 'reunion': 'RE',
+  'мартиника': 'MQ', 'martinique': 'MQ',
+  'гваделупа': 'GP', 'guadeloupe': 'GP',
+  'новая каледония': 'NC', 'new caledonia': 'NC',
+  'французская полинезия': 'PF', 'french polynesia': 'PF',
+  'гуам': 'GU', 'guam': 'GU',
+  'россия': 'RU', 'russia': 'RU', 'москва': 'RU',
+  'авто': 'EU'
+};
+
+const CODES = new Set(('AD AE AF AG AI AL AM AO AR AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CU CV CY CZ DE DJ DK DM DO DZ EC EE EG ES ET FI FJ FM FO FR GA GB GD GE GH GL GM GN GP GQ GR GT GU GW HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP KE KG KH KI KM KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MK ML MM MN MO MQ MR MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PR PS PT PY QA RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SY SZ TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VE VG VN VU WS YE ZA ZM ZW').split(' '));
+
+function codeFromFlag(str){
+  const m = String(str || '').match(FLAG_RE);
+  if (!m) return null;
+  const c = Array.from(m[0]);
+  const a = c[0].codePointAt(0) - 0x1F1E6 + 65;
+  const b = c[1].codePointAt(0) - 0x1F1E6 + 65;
+  return String.fromCharCode(a) + String.fromCharCode(b);
+}
+
+function countryCode(s){
+  if (!s) return null;
+  let code = codeFromFlag(s.name) || codeFromFlag(s.country);
+  if (code) return code;
+  const hay = ((s.country || '') + ' ' + (s.name || '') + ' ' + (s.city || '')).toLowerCase();
+  for (const [word, cc] of Object.entries(NAME_TO_CODE)){
+    if (hay.includes(word)) return cc;
+  }
+  const m = String(s.code || '').toUpperCase().match(/^[A-Z]{2}$/);
+  if (m && CODES.has(m[0])) return m[0];
+  const m2 = String(s.name || '').match(/^([A-Z]{2})\b/);
+  if (m2 && CODES.has(m2[1])) return m2[1];
+  return null;
+}
+
+function flagHtml(s, cls, id){
+  const code = countryCode(s);
+  const idAttr = id ? ' id="' + id + '"' : '';
+  if (!code) return `<span class="flag ${cls || ''} xx"${idAttr}>?</span>`;
+  const lc = code.toLowerCase();
+  return `<span class="flag ${cls || ''}"${idAttr}><i style="background-image:var(--flag-${lc})"></i></span>`;
+}
+
+function cleanName(name){
+  return String(name || '').replace(FLAG_RE_G, '').replace(/[\u2B50\u26A1\uFE0F\u25B6\uD83C-\uDBFF\uDC00-\uDFFF\u2190-\u21FF\u2300-\u23FF]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function protoShort(s){
+  const ob = s.outbound || {};
+  const tls = ob.tls || {};
+  if (s.protocol === 'Hysteria2') return 'HY2';
+  if (s.protocol === 'Shadowsocks') return 'SS';
+  let extra = '';
+  if (tls.enabled) extra = tls.reality && tls.reality.enabled ? ' Reality' : ' TLS';
+  return s.protocol + extra;
+}
+
+function serverTitle(s){
+  if (!s) return 'Сервер';
+  const country = cleanName(s.country && s.country !== 'Сервер' ? s.country : s.name) || s.host;
+  const city = s.city && s.city !== s.protocol ? cleanName(s.city) : '';
+  return city ? country + ', ' + city : country;
+}
+
+function currentServer(){
+  return S.servers.find(s => s.id === selectedId)
+      || S.servers.find(s => s.id === S.settings.lastServer)
+      || S.servers[0] || null;
+}
+
+/* ---------------- API (Tauri or demo) ---------------- */
+async function api(cmd, args){
+  if (!DEMO) return invoke(cmd, args || {});
+  return demoApi(cmd, args || {});
+}
+
+function demoServerFromLink(link, i){
+  const scheme = (link.split('://')[0] || 'vless').toUpperCase();
+  let host = 'example.com', port = 443, name = 'Сервер ' + (i + 1);
+  const m = link.match(/@([^:/?#]+):(\d+)/);
+  if (m){ host = m[1]; port = +m[2]; }
+  const frag = link.split('#')[1];
+  if (frag){ try { name = decodeURIComponent(frag); } catch (_) {} }
+  const parts = cleanName(name).split(/[|·—]/).map(s => s.trim()).filter(Boolean);
+  return {
+    id: 'demo-' + Date.now() + '-' + i,
+    name,
+    code: '',
+    country: parts[0] || cleanName(name),
+    city: parts[1] || host,
+    host,
+    port,
+    protocol: scheme === 'HY2' ? 'Hysteria2' : scheme,
+    link,
+    outbound: {},
+    ping: 20 + Math.floor(Math.random() * 90),
+    load: 0,
+    favorite: false,
+    c1: '', c2: ''
+  };
+}
+
+async function demoApi(cmd, a){
+  switch (cmd){
+    case 'get_state':
+      return clone(S);
+    case 'save_settings':
+      S.settings = clone(a.settings);
+      return clone(S.settings);
+    case 'add_server': {
+      const link = String(a.link || '').trim();
+      if (!link) throw new Error('Пустая ссылка');
+      if (/^https?:\/\//i.test(link)) throw new Error('Это подписка — используй «Импорт подписки»');
+      const s = demoServerFromLink(link, S.servers.length);
+      const dup = S.servers.find(x => x.link === link);
+      if (dup) return clone(dup);
+      S.servers.push(s);
+      return clone(s);
+    }
+    case 'import_subscription': {
+      if (!/^https?:\/\//i.test(String(a.url || '').trim())) throw new Error('Это не ссылка на подписку');
+      const out = [];
+      for (const name of ['🇳🇱 Нидерланды | Амстердам | VLESS', '🇩🇪 Германия | Франкфурт | Hysteria2', '🇫🇮 Финляндия | Хельсинки | VLESS']){
+        const s = demoServerFromLink(`vless://demo@example.com:443#${encodeURIComponent(name)}`, S.servers.length);
+        S.servers.push(s);
+        out.push(clone(s));
+      }
+      return out;
+    }
+    case 'delete_server':
+      S.servers = S.servers.filter(s => s.id !== a.id);
+      if (S.connection.serverId === a.id) S.connection = { state: 'off', serverId: null, since: null, down: 0, up: 0, error: null };
+      return null;
+    case 'toggle_favorite': {
+      const s = S.servers.find(x => x.id === a.id);
+      if (s) s.favorite = !!a.favorite;
+      return null;
+    }
+    case 'connect':
+      await sleep(850);
+      S.connection = { state: 'on', serverId: a.id, since: Date.now(), down: 0, up: 0, error: null };
+      return clone(S.connection);
+    case 'disconnect':
+      S.connection = { state: 'off', serverId: null, since: null, down: 0, up: 0, error: null };
+      return clone(S.connection);
+    case 'status':
+      if (S.connection.state === 'on'){
+        S.connection.down += 2_000_000 + Math.floor(Math.random() * 5_000_000);
+        S.connection.up += 400_000 + Math.floor(Math.random() * 1_200_000);
+      }
+      return clone(S.connection);
+    case 'ping_server': {
+      await sleep(280);
+      const s = S.servers.find(x => x.id === a.id);
+      const ms = 18 + Math.floor(Math.random() * 90);
+      if (s) s.ping = ms;
+      return ms;
+    }
+    case 'add_rule': {
+      const r = {
+        id: 'rule-' + Date.now() + '-' + Math.floor(Math.random() * 999),
+        kind: a.kind, value: a.value, action: a.action, enabled: true, note: ''
+      };
+      S.rules.push(r);
+      return clone(r);
+    }
+    case 'set_rule_enabled': {
+      const r = S.rules.find(x => x.id === a.id);
+      if (r) r.enabled = !!a.enabled;
+      return null;
+    }
+    case 'delete_rule':
+      S.rules = S.rules.filter(r => r.id !== a.id);
+      return null;
+    case 'get_logs':
+      return 'Демо-режим: интерфейс открыт в браузере, ядро sing-box не запущено.\nЗапусти SideStep.exe, чтобы проверить реальное подключение.';
+    case 'check_update':
+      return null;
+    case 'install_update':
+      throw new Error('Демо-режим: установка недоступна');
+    default:
+      throw new Error('Неизвестная команда: ' + cmd);
+  }
+}
+
+/* ---------------- navigation ---------------- */
+function go(page){
+  $$('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+  $('.content').scrollTop = 0;
+  hideTip();
+}
+$$('.nav-btn[data-page]').forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
+$$('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
+
+/* ---------------- theme / accent ---------------- */
+const mqLight = window.matchMedia('(prefers-color-scheme: light)');
+let themePref = 'black';
+
+function resolveTheme(pref){
+  if (pref === 'system') return mqLight.matches ? 'light' : 'black';
+  return ['black', 'dark', 'light'].includes(pref) ? pref : 'black';
+}
+function accentInk(hex){
+  const c = String(hex || '#ffffff').replace('#', '');
+  const full = c.length === 3 ? c.split('').map(x => x + x).join('') : c.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16), g = parseInt(full.slice(2, 4), 16), b = parseInt(full.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.6 ? '#000000' : '#ffffff';
+}
+function applyTheme(pref, persist){
+  themePref = pref || 'black';
+  document.documentElement.dataset.theme = resolveTheme(themePref);
+  $$('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.theme === themePref));
+  if (persist){
+    try { localStorage.setItem('sidestep.theme', themePref); } catch (_) {}
+  }
+}
+// Accent colours come from persisted state/bridge output and are inserted into
+// a CSS custom property. Only a plain hex colour is allowed through.
+function applyAccent(hex, persist){
+  const color = isTrustedAccent(hex) ? hex : '#ffffff';
+  document.documentElement.style.setProperty('--accent', color);
+  document.documentElement.style.setProperty('--accent-ink', accentInk(color));
+  $$('#swatches .swatch').forEach(sw => sw.classList.toggle('on', sw.dataset.accent.toLowerCase() === color.toLowerCase()));
+  const picker = $('#accentPicker');
+  if (picker && picker.value.toLowerCase() !== color.toLowerCase()) picker.value = color;
+  if (persist){
+    try { localStorage.setItem('sidestep.accent', color); } catch (_) {}
+  }
+}
+mqLight.addEventListener('change', () => { if (themePref === 'system') applyTheme('system', false); });
+
+/* ---------------- settings ---------------- */
+function applySettings(s){
+  S.settings = { ...DEFAULT_SETTINGS, ...s };
+  S.settings.killSwitchApps = Array.isArray(S.settings.killSwitchApps) ? S.settings.killSwitchApps : [];
+  applyTheme(S.settings.theme, true);
+  applyAccent(S.settings.accent, true);
+
+  $$('[data-field]').forEach(el => {
+    const key = el.dataset.field;
+    if (!(key in S.settings)) return;
+    if (el.type === 'checkbox') el.checked = !!S.settings[key];
+  });
+
+  const port = $('#setPort');
+  if (port && document.activeElement !== port) port.value = S.settings.port;
+  const dns = $('#setDns');
+  if (dns) dns.value = S.settings.dns;
+
+  $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.settings.mode));
+  const mh = $('#modeHint');
+  if (mh) mh.innerHTML = MODE_HINTS[S.settings.mode] || MODE_HINTS.smart;
+
+  document.documentElement.classList.toggle('no-anim', !S.settings.animations);
+  if (S.settings.animations) startBg(); else stopBg();
+
+  syncKillApps();
+
+  const core = S.coreVersion || '';
+  let short = core.replace(/^sing-box\s*(version\s*)?/i, '').trim();
+  if (/^sing-box$/i.test(short)) short = '';
+  const coreLabel = short ? 'sing-box ' + short : 'sing-box';
+  const vp = $('#verPill');
+  if (vp) vp.textContent = 'v0.1.0 · ' + coreLabel;
+  const ac = $('#aboutCore');
+  $('#aboutCore').textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
+  const updSource = $('#updSource');
+  if (updSource) updSource.textContent = UPDATER_LABEL;
+}
+
+async function saveSettings(patch, opts){
+  opts = opts || {};
+  if (patch.mode === 'apps' && !(('tun' in patch) ? patch.tun : S.settings.tun)){
+    patch.systemProxy = true;
+  }
+  S.settings = { ...S.settings, ...patch };
+  applySettings(S.settings);
+  try {
+    const saved = await api('save_settings', { settings: S.settings });
+    applySettings(saved);
+    if (opts.toast) toast(opts.toast);
+    return saved;
+  } catch (e){
+    toast('Не удалось сохранить настройки: ' + errText(e));
+    throw e;
+  }
+}
+
+$$('[data-field]').forEach(el => {
+  el.addEventListener('change', () => {
+    const key = el.dataset.field;
+    const value = el.type === 'checkbox' ? el.checked : el.value;
+    if (key === 'systemProxy' && !value && S.settings.mode === 'apps'){
+      el.checked = true;
+      toast('В режиме «Приложения» системный прокси обязателен');
+      return;
+    }
+    const patch = { [key]: value };
+    if (key === 'tun' && value) patch.systemProxy = false;
+    if (key === 'systemProxy' && value) patch.tun = false;
+    const labels = {
+      killSwitch: 'Kill Switch', killSwitchExit: 'Закрывать SideStep',
+      tun: 'Режим TUN', autostart: 'Автозапуск',
+      minimizeToTray: 'Сворачивание в трей', autoConnect: 'Автоподключение',
+      systemProxy: 'Системный прокси', ipv6: 'IPv6', adblock: 'Блокировка рекламы',
+      bypassRu: 'Обход РФ', animations: 'Анимации'
+    };
+    const name = labels[key] || key;
+    const msg = value ? name + ': включено' : name + ': выключено';
+    saveSettings(patch, { toast: msg }).then(() => {
+      if ((key === 'tun' || key === 'systemProxy' || key === 'killSwitch') && S.connection.state === 'on'){
+        toast('Изменение применится после переподключения');
+      }
+    }).catch(() => {});
+  });
+});
+
+$('#setPort').addEventListener('change', (e) => {
+  const n = Number(e.target.value);
+  if (!Number.isInteger(n) || n < 1024 || n > 65535){
+    toast('Порт должен быть от 1024 до 65535');
+    e.target.value = S.settings.port;
+    return;
+  }
+  saveSettings({ port: n }, { toast: 'Порт сохранён' }).then(() => {
+    if (S.connection.state === 'on') toast('Переподключись, чтобы использовать новый порт');
+  }).catch(() => {});
+});
+
+$('#setDns').addEventListener('change', (e) => {
+  saveSettings({ dns: e.target.value }, { toast: 'DNS обновлён' }).catch(() => {});
+});
+
+$('#themeSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-theme]');
+  if (!b) return;
+  if (b.dataset.theme === 'light' && S.settings.accent === '#ffffff'){
+    saveSettings({ theme: 'light', accent: '#141519' }, { toast: 'Тема: светлая' }).catch(() => {});
+    return;
+  }
+  if (b.dataset.theme !== 'light' && S.settings.accent === '#141519'){
+    saveSettings({ theme: b.dataset.theme, accent: '#ffffff' }, { toast: 'Тема: ' + b.textContent.trim() }).catch(() => {});
+    return;
+  }
+  applyTheme(b.dataset.theme, true);
+  saveSettings({ theme: b.dataset.theme }, { toast: 'Тема: ' + b.textContent.trim() }).catch(() => {});
+});
+
+$('#swatches').addEventListener('click', (e) => {
+  const sw = e.target.closest('.swatch');
+  if (!sw) return;
+  applyAccent(sw.dataset.accent, true);
+  saveSettings({ accent: sw.dataset.accent }, { toast: 'Акцентный цвет обновлён' }).catch(() => {});
+});
+
+$('#accentPicker').addEventListener('input', (e) => {
+  applyAccent(e.target.value, true);
+});
+$('#accentPicker').addEventListener('change', (e) => {
+  saveSettings({ accent: e.target.value }, { toast: 'Акцентный цвет: ' + e.target.value }).catch(() => {});
+});
+
+$('#checkUpdates').addEventListener('click', async () => {
+  const btn = $('#checkUpdates');
+  btn.disabled = true;
+  btn.textContent = 'Проверяем…';
+  try {
+    if (!UPDATES_ENABLED || DEMO){
+      await sleep(800);
+      const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
+      toast('SideStep 0.1.0 · sing-box ' + short + ' — актуально');
+      return;
+    }
+    const version = await api('check_update');
+    if (!version){
+      toast('У тебя последняя версия — обновлений нет');
+      return;
+    }
+    openUpdater(version);
+  } catch (e){
+    toast('Не удалось проверить обновления: ' + errText(e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Проверить';
+  }
+});
+
+let pendingVersion = null;
+
+function openUpdater(version){
+  pendingVersion = version;
+  $('#updVersion').textContent = 'v' + version;
+  $('#updCurrent').textContent = 'v0.1.0';
+  $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
+  openModal('updateModal');
+}
+
+$('#updInstall').addEventListener('click', async () => {
+  const btn = $('#updInstall');
+  btn.disabled = true;
+  $('#updNotes').textContent = 'Скачиваем и устанавливаем…';
+  try {
+    await api('install_update');
+  } catch (e){
+    $('#updNotes').textContent = 'Ошибка: ' + errText(e);
+    btn.disabled = false;
+  }
+});
+
+$$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+  const patch = { mode: b.dataset.mode };
+  if (b.dataset.mode === 'apps' && !S.settings.tun) patch.systemProxy = true;
+  saveSettings(patch, { toast: 'Режим: ' + b.textContent.trim() }).then(() => {
+    if (S.connection.state === 'on') toast('Правила применятся после переподключения');
+  }).catch(() => {});
+}));
+
+/* ---------------- connection ---------------- */
+function renderConnection(conn){
+  S.connection = conn || { state: 'off' };
+  const st = S.connection.state || 'off';
+  const changed = st !== lastState;
+  lastState = st;
+
+  if ((st === 'on' || st === 'connecting') && S.connection.serverId){
+    if (selectedId !== S.connection.serverId){
+      selectedId = S.connection.serverId;
+      S.settings.lastServer = S.connection.serverId;
+    }
+  }
+
+  app.dataset.state = st === 'error' ? 'off' : st;
+
+  const pill = $('#statusPill');
+  const txt = $('#statusText');
+  pill.classList.remove('on', 'busy');
+  const btn = $('#connectBtn');
+
+  if (st === 'on'){
+    pill.classList.add('on');
+    txt.textContent = 'Защищено';
+    btn.textContent = 'Отключить';
+    btn.classList.remove('primary');
+    const srv = S.servers.find(s => s.id === S.connection.serverId) || currentServer();
+    $('#heroState').textContent = srv ? serverTitle(srv) : 'Защищено';
+    $('#heroSub').textContent = srv
+      ? 'Трафик шифруется · ' + protoShort(srv) + ' · IP скрыт'
+      : 'Трафик шифруется, IP скрыт.';
+    if (changed){
+      prevTraffic = { down: 0, up: 0, at: 0 };
+      chartHistory = new Array(34).fill(0);
+      lastErrorShown = '';
+    }
+  } else if (st === 'connecting'){
+    pill.classList.add('busy');
+    txt.textContent = 'Подключение';
+    btn.textContent = 'Отмена';
+    btn.classList.remove('primary');
+    const srv = S.servers.find(s => s.id === S.connection.serverId) || currentServer();
+    $('#heroState').textContent = 'Подключение…';
+    $('#heroSub').textContent = srv
+      ? 'Устанавливаем туннель до ' + serverTitle(srv)
+      : 'Устанавливаем защищённый туннель…';
+    if (changed){
+      speeds = { down: 0, up: 0 };
+      prevTraffic = { down: 0, up: 0, at: 0 };
+      lastErrorShown = '';
+    }
+  } else if (st === 'error'){
+    txt.textContent = 'Ошибка';
+    btn.textContent = 'Подключить';
+    btn.classList.add('primary');
+    $('#heroState').textContent = 'Не удалось подключиться';
+    const first = (S.connection.error || 'Ядро остановилось').split('\n')[0];
+    $('#heroSub').textContent = first;
+    resetTraffic();
+    if (S.connection.error && S.connection.error !== lastErrorShown){
+      lastErrorShown = S.connection.error;
+      showLogs('Ошибка подключения');
+    }
+  } else {
+    txt.textContent = 'Не подключено';
+    btn.textContent = 'Подключить';
+    btn.classList.add('primary');
+    const srv = currentServer();
+    $('#heroState').textContent = srv ? 'Готово к подключению' : 'Нет сервера';
+    $('#heroSub').textContent = srv
+      ? 'Выбран: ' + serverTitle(srv) + ' · ' + protoShort(srv)
+      : 'Сначала добавь сервер — вставь ссылку или подписку';
+    resetTraffic();
+  }
+  updateHeroServer();
+  renderServers();
+  sendTrafficState();
+}
+
+function resetTraffic(){
+  speeds = { down: 0, up: 0 };
+  prevTraffic = { down: 0, up: 0, at: 0 };
+  chartHistory = new Array(34).fill(0);
+  $('#statDown').innerHTML = '0.0<small>Мбит/с</small>';
+  $('#statUp').innerHTML = '0.0<small>Мбит/с</small>';
+  $('#statTime').textContent = '00:00';
+  drawSpark();
+}
+
+function updateTraffic(conn){
+  const now = Date.now();
+  if (conn.state === 'on'){
+    if (prevTraffic.at && conn.down >= prevTraffic.down && conn.up >= prevTraffic.up){
+      const dt = Math.max(0.25, (now - prevTraffic.at) / 1000);
+      speeds.down = (conn.down - prevTraffic.down) * 8 / 1e6 / dt;
+      speeds.up = (conn.up - prevTraffic.up) * 8 / 1e6 / dt;
+    } else {
+      speeds = { down: 0, up: 0 };
+    }
+    prevTraffic = { down: conn.down, up: conn.up, at: now };
+  } else {
+    speeds = { down: 0, up: 0 };
+    prevTraffic = { down: 0, up: 0, at: 0 };
+  }
+  $('#statDown').innerHTML = speeds.down.toFixed(1) + '<small>Мбит/с</small>';
+  $('#statUp').innerHTML = speeds.up.toFixed(1) + '<small>Мбит/с</small>';
+  chartHistory.push(Math.max(0, speeds.down));
+  chartHistory.shift();
+  drawSpark();
+}
+
+function drawSpark(){
+  const W = 260, H = 46, pad = 4;
+  const max = Math.max(5, ...chartHistory);
+  const step = W / (chartHistory.length - 1);
+  const pts = chartHistory.map((v, i) => [i * step, H - pad - (v / max) * (H - pad * 2)]);
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const ln = $('#netLine'), ar = $('#netArea');
+  const hasData = chartHistory.some(v => v > 0.01);
+  if (ln){ ln.setAttribute('d', hasData ? line : 'M0,' + (H - 4) + ' L' + W + ',' + (H - 4)); ln.style.opacity = hasData ? '1' : '.2'; }
+  if (ar){ ar.setAttribute('d', line + ' L' + W + ',' + H + ' L0,' + H + ' Z'); ar.style.opacity = hasData ? '1' : '0'; }
+}
+
+async function doConnect(id){
+  if (busy) return;
+  busy = true;
+  S.connection = { ...S.connection, state: 'connecting', serverId: id, error: null };
+  renderConnection(S.connection);
+  try {
+    const conn = await api('connect', { id });
+    renderConnection(conn);
+    toast('Подключено: ' + serverTitle(S.servers.find(s => s.id === id)));
+  } catch (e){
+    const msg = errText(e);
+    S.connection = { state: 'error', serverId: id, since: null, down: 0, up: 0, error: msg };
+    renderConnection(S.connection);
+    toast('Не удалось подключиться');
+  } finally {
+    busy = false;
+  }
+}
+
+async function doDisconnect(){
+  if (busy) return;
+  busy = true;
+  try {
+    const conn = await api('disconnect');
+    renderConnection(conn);
+    toast('Соединение закрыто');
+  } catch (e){
+    toast('Не удалось отключиться: ' + errText(e));
+  } finally {
+    busy = false;
+  }
+}
+
+function toggleConnection(){
+  const st = S.connection.state;
+  if (st === 'connecting' || busy) return;
+  if (st === 'on'){ doDisconnect(); return; }
+  if (!S.servers.length){
+    openModal('serverModal');
+    toast('Сначала добавь сервер');
+    return;
+  }
+  doConnect(currentServer().id);
+}
+
+$('#connectBtn').addEventListener('click', toggleConnection);
+
+$('#pingBtn').addEventListener('click', async (e) => {
+  const s = currentServer();
+  if (!s){ openModal('serverModal'); return; }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  $('#quickPing').textContent = 'проверяем…';
+  $('#quickPing').style.color = 'var(--dim)';
+  const ms = await pingServer(s.id, true);
+  btn.disabled = false;
+  const el = $('#quickPing');
+  if (ms != null){
+    el.textContent = 'пинг ' + ms + ' мс';
+    el.style.color = ms < 50 ? 'var(--ok)' : ms < 100 ? 'var(--warn)' : 'var(--bad)';
+    toast('Пинг: ' + ms + ' мс');
+  } else {
+    el.textContent = 'нет ответа';
+    el.style.color = 'var(--bad)';
+  }
+});
+
+async function poll(){
+  if (polling) return;
+  polling = true;
+  try {
+    const conn = await api('status');
+    updateTraffic(conn);
+    renderConnection(conn);
+    if (conn.state === 'on' && conn.since){
+      $('#statTime').textContent = fmtTime((Date.now() - conn.since) / 1000);
+    }
+  } catch (_) {
+    /* core not ready or app closing — keep last state */
+  } finally {
+    polling = false;
+  }
+}
+
+setInterval(() => {
+  if (S.connection.state === 'on' && S.connection.since){
+    $('#statTime').textContent = fmtTime((Date.now() - S.connection.since) / 1000);
+  }
+}, 1000);
+
+/* ---------------- traffic window ---------------- */
+function trafficPayload(){
+  return {
+    connection: S.connection,
+    servers: S.servers.map(s => ({ id: s.id, name: cleanName(s.name), country: cleanName(s.country), code: countryCode(s) || '', host: s.host, port: s.port, protocol: protoShort(s), ping: s.ping }))
+  };
+}
+function sendTrafficState(){
+  if (!trafficChannel) return;
+  try { trafficChannel.postMessage(trafficPayload()); } catch (_) {}
+}
+
+async function openTraffic(){
+  if (DEMO){ window.open('traffic.html', 'sidestep-traffic', 'width=800,height=640'); return; }
+  try {
+    const existing = await TAURI.webviewWindow.WebviewWindow.getByLabel('traffic');
+    if (existing){
+      await existing.show();
+      await existing.setFocus();
+      return;
+    }
+    new TAURI.webviewWindow.WebviewWindow('traffic', {
+      url: 'traffic.html',
+      title: 'SideStep · Трафик',
+      width: 820, height: 660, minWidth: 600, minHeight: 480,
+      decorations: false,
+      center: true,
+      backgroundColor: '#000000'
+    });
+    sendTrafficState();
+  } catch (e){
+    toast('Не удалось открыть окно трафика: ' + errText(e));
+  }
+}
+$('#openTraffic').addEventListener('click', openTraffic);
+$('#openTraffic2').addEventListener('click', openTraffic);
+trafficChannel = new BroadcastChannel('sidestep-traffic');
+
+/* ---------------- servers ---------------- */
+function filteredServers(){
+  const q = query.trim().toLowerCase();
+  return S.servers.filter(s => {
+    if (onlyFav && !s.favorite) return false;
+    if (!q) return true;
+    return [s.country, s.city, s.code, s.name, s.host, s.protocol, countryCode(s) || '']
+      .join(' ').toLowerCase().includes(q);
+  });
+}
+
+function rowHtml(s, cur){
+  const live = S.connection.state === 'on' && S.connection.serverId === s.id;
+  const pv = s.ping == null ? '<span class="pg" style="color:var(--dim)">—</span>'
+    : `<span class="pg ${s.ping < 50 ? 'g' : s.ping < 100 ? 'y' : 'r'}">${s.ping} мс</span>`;
+  const name = cleanName(s.country || s.name) || s.host;
+  return `<div class="tbl-row ${cur && s.id === cur.id ? 'sel' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0" title="Подключиться: ${esc(serverTitle(s))}">
+    ${flagHtml(s)}
+    <span class="nm"><b>${esc(name)}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(cleanName(s.city && s.city !== s.protocol ? s.city : '')) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
+    <span class="pr">${esc(protoShort(s))}</span>
+    ${pv}
+    <span class="st ${s.favorite ? 'on' : ''}" data-fav="${esc(s.id)}" title="${s.favorite ? 'Убрать из избранного' : 'В избранное'}">
+      <svg viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.9-4.6 4.4 1.1 6.2L12 17.3 6.5 20.2l1.1-6.2L3 9.6l6.3-.9z"/></svg>
+    </span>
+    <span class="tools"><button class="del" data-del="${esc(s.id)}" title="Удалить">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button></span>
+  </div>`;
+}
+
+function emptyHtml(){
+  return `<div class="empty" style="margin:12px">
+    <b>Пока нет серверов</b>
+    <p>Добавь ссылку vless://, hysteria2://, vmess://, trojan:// или ss:// — или импортируй подписку.</p>
+    <button class="btn primary" data-add-server>Добавить сервер</button>
+  </div>`;
+}
+
+function renderServers(){
+  const items = filteredServers();
+  const cur = currentServer();
+  const html = !S.servers.length
+    ? emptyHtml()
+    : !items.length
+      ? '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Ничего не найдено</div>'
+      : items.map(s => rowHtml(s, cur)).join('');
+  const list = $('#srvList');
+  if (list) list.innerHTML = html;
+  const full = $('#srvListFull');
+  if (full) full.innerHTML = html;
+
+  const sub = $('#srvSub');
+  if (sub){
+    if (!S.servers.length) sub.textContent = 'Серверы не добавлены';
+    else {
+      const pings = S.servers.map(s => s.ping).filter(p => p != null);
+      const best = pings.length ? Math.min(...pings) + ' мс' : 'пинг не проверен';
+      const vless = S.servers.filter(s => s.protocol === 'VLESS').length;
+      const hy2 = S.servers.filter(s => s.protocol === 'Hysteria2').length;
+      sub.textContent = S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов')
+        + ' · ' + vless + ' VLESS · ' + hy2 + ' HY2 · лучший пинг ' + best;
+    }
+  }
+}
+
+function plural(n, one, few, many){
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+function updateHeroServer(){
+  const s = currentServer();
+  const holder = $('#scFlag');
+  if (!s){
+    if (holder) holder.outerHTML = '<span class="flag big xx" id="scFlag">—</span>';
+    $('#scName').textContent = 'Нет сервера';
+    $('#scCity').textContent = 'Добавь ссылку в разделе «Серверы»';
+    $('#quickPing').textContent = '';
+    return;
+  }
+  if (holder){
+    const tmp = document.createElement('div');
+    tmp.innerHTML = flagHtml(s, 'big', 'scFlag');
+    holder.replaceWith(tmp.firstElementChild);
+  }
+  $('#scName').textContent = cleanName(s.country || s.name) || s.host;
+  $('#scCity').textContent = protoShort(s) + (s.city && s.city !== s.protocol ? ' · ' + cleanName(s.city) : '');
+  const qp = $('#quickPing');
+  qp.textContent = s.ping == null ? '' : 'пинг ' + s.ping + ' мс';
+}
+
+function selectServer(id, notify, connectNow){
+  if (!S.servers.some(s => s.id === id)) return;
+  selectedId = id;
+  renderServers();
+  updateHeroServer();
+  if (S.settings.lastServer !== id){
+    S.settings.lastServer = id;
+    api('save_settings', { settings: S.settings }).catch(() => {});
+  }
+  if (notify) toast('Сервер: ' + serverTitle(currentServer()));
+  if (connectNow && S.connection.state !== 'connecting' && !busy){
+    if (S.connection.state === 'on' && S.connection.serverId === id){
+      toast('Уже подключено: ' + serverTitle(currentServer()));
+      return;
+    }
+    doConnect(id);
+  }
+}
+
+function serverListClick(e){
+  const del = e.target.closest('[data-del]');
+  if (del){ e.stopPropagation(); deleteServer(del.dataset.del); return; }
+  const fav = e.target.closest('[data-fav]');
+  if (fav){ e.stopPropagation(); toggleFav(fav.dataset.fav); return; }
+  if (e.target.closest('[data-add-server]')){ openModal('serverModal'); return; }
+  const row = e.target.closest('.tbl-row');
+  if (row) selectServer(row.dataset.id, false, true);
+}
+
+$('#srvList').addEventListener('click', serverListClick);
+$('#srvListFull').addEventListener('click', serverListClick);
+
+async function toggleFav(id){
+  const s = S.servers.find(x => x.id === id);
+  if (!s) return;
+  s.favorite = !s.favorite;
+  renderServers();
+  try { await api('toggle_favorite', { id, favorite: s.favorite }); }
+  catch (err){ toast('Не удалось сохранить избранное'); }
+}
+
+async function deleteServer(id){
+  const s = S.servers.find(x => x.id === id);
+  if (!s) return;
+  if (!confirm('Удалить сервер «' + serverTitle(s) + '»?')) return;
+  try {
+    await api('delete_server', { id });
+    const wasActive = S.connection.serverId === id;
+    S.servers = S.servers.filter(x => x.id !== id);
+    if (wasActive) S.connection = { state: 'off', serverId: null, since: null, down: 0, up: 0, error: null };
+    selectedId = S.servers[0] ? S.servers[0].id : null;
+    renderServers();
+    renderConnection(S.connection);
+    toast('Сервер удалён');
+  } catch (e){
+    toast('Не удалось удалить: ' + errText(e));
+  }
+}
+
+$('#srvSearch').addEventListener('input', (e) => { query = e.target.value; renderServers(); });
+
+$('#favOnly').addEventListener('click', (e) => {
+  onlyFav = !onlyFav;
+  e.currentTarget.classList.toggle('primary', onlyFav);
+  renderServers();
+});
+
+async function pingServer(id, silent){
+  try {
+    const ms = await api('ping_server', { id });
+    const s = S.servers.find(x => x.id === id);
+    if (s) s.ping = ms;
+    renderServers();
+    updateHeroServer();
+    return ms;
+  } catch (e){
+    if (!silent) toast('Сервер не ответил');
+    return null;
+  }
+}
+
+async function autoPick(){
+  if (!S.servers.length){ openModal('serverModal'); return; }
+  toast('Проверяем ' + S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов') + '…');
+  const results = await Promise.all(S.servers.map(async s => ({ id: s.id, ms: await pingServer(s.id, true) })));
+  const ok = results.filter(r => r.ms != null).sort((a, b) => a.ms - b.ms);
+  if (!ok.length){ toast('Ни один сервер не ответил'); return; }
+  const best = S.servers.find(s => s.id === ok[0].id);
+  selectServer(best.id, false, false);
+  toast('Лучший сервер: ' + serverTitle(best) + ' · ' + ok[0].ms + ' мс');
+}
+
+$('#autoPick').addEventListener('click', autoPick);
+$('#autoPick2').addEventListener('click', autoPick);
+
+/* ---------------- modals ---------------- */
+function openModal(id){
+  const el = document.getElementById(id);
+  if (el) el.hidden = false;
+}
+function closeModal(id){
+  const el = document.getElementById(id);
+  if (el) el.hidden = true;
+}
+$$('[data-close]').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
+$$('.modal-back').forEach(back => {
+  back.addEventListener('mousedown', (e) => { if (e.target === back) back.hidden = true; });
+});
+
+$('#addServer').addEventListener('click', () => openModal('serverModal'));
+$('#addServer2').addEventListener('click', () => openModal('serverModal'));
+$('#importSub').addEventListener('click', () => openModal('subModal'));
+
+$('#linkAdd').addEventListener('click', async () => {
+  const input = $('#linkInput');
+  const raw = input.value.trim();
+  if (!raw){ toast('Вставь ссылку на сервер'); input.focus(); return; }
+  if (/^https?:\/\//i.test(raw)){
+    closeModal('serverModal');
+    $('#subInput').value = raw.split(/\s+/)[0];
+    openModal('subModal');
+    toast('Похоже на подписку — импортируем');
+    return;
+  }
+  const links = raw.split(/\s+/).map(s => s.trim()).filter(Boolean);
+  const btn = $('#linkAdd');
+  btn.disabled = true;
+  btn.textContent = 'Добавляем…';
+  let added = 0, firstError = '';
+  let last = null;
+
+  for (const link of links){
+    try {
+      const server = await api('add_server', { link });
+      if (!S.servers.some(x => x.id === server.id)) S.servers.push(server);
+      last = server;
+      added++;
+    } catch (e){
+      if (!firstError) firstError = errText(e);
+    }
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Добавить';
+
+  if (added){
+    input.value = '';
+    closeModal('serverModal');
+    if (last) selectedId = last.id;
+    renderServers();
+    toast('Добавлено: ' + added + ' ' + plural(added, 'сервер', 'сервера', 'серверов'));
+    if (firstError) toast('Часть ссылок пропущена: ' + firstError);
+  } else {
+    toast(firstError || 'Не удалось добавить сервер');
+  }
+});
+
+$('#subAdd').addEventListener('click', async () => {
+  const input = $('#subInput');
+  const url = input.value.trim();
+  if (!/^https?:\/\//i.test(url)){ toast('Вставь ссылку http:// или https://'); input.focus(); return; }
+  const btn = $('#subAdd');
+  btn.disabled = true;
+  btn.textContent = 'Загружаем…';
+  try {
+    const list = await api('import_subscription', { url });
+    const known = new Set(S.servers.map(s => s.id));
+    for (const s of list) if (!known.has(s.id)) S.servers.push(s);
+    input.value = '';
+    closeModal('subModal');
+    if (list.length && !S.settings.lastServer){
+      selectedId = list[0].id;
+      S.settings.lastServer = list[0].id;
+    }
+    renderServers();
+    renderConnection(S.connection);
+    toast('Импортировано: ' + list.length + ' ' + plural(list.length, 'сервер', 'сервера', 'серверов'));
+  } catch (e){
+    toast('Не удалось импортировать: ' + errText(e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Импортировать';
+  }
+});
+
+/* ---------------- rules ---------------- */
+function ruleKindLabel(kind){
+  return {
+    domain: 'domain', domain_suffix: 'domain_suffix', ip_cidr: 'ip_cidr',
+    process_name: 'process', rule_set: 'rule_set'
+  }[kind] || kind;
+}
+function ruleActionChip(action){
+  if (action === 'direct') return '<span class="chip direct">Напрямую</span>';
+  if (action === 'block') return '<span class="chip block">Блок</span>';
+  return '<span class="chip proxy">Через VPN</span>';
+}
+
+function renderRules(){
+  const list = $('#ruleList');
+  if (!list) return;
+  if (!S.rules.length){
+    list.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--dim);font-size:12px">Правил пока нет — добавь домен, IP или процесс</div>';
+  } else {
+    list.innerHTML = S.rules.map(r => `
+      <div class="rule-row">
+        <div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/></svg></div>
+        <div class="dom">${esc(ruleKindLabel(r.kind))}:${esc(r.value)}${r.note ? '<em>' + esc(r.note) + '</em>' : ''}</div>
+        <label class="switch"><input type="checkbox" data-rule-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}><span class="track"></span></label>
+        ${ruleActionChip(r.action)}
+        <button class="del" data-rule-del="${esc(r.id)}" title="Удалить">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>`).join('');
+  }
+  syncAppToggles();
+}
+
+function syncAppToggles(){
+  $$('[data-app]').forEach(cb => {
+    const rule = S.rules.find(r =>
+      r.kind === 'process_name' &&
+      String(r.value).toLowerCase() === cb.dataset.app.toLowerCase() &&
+      r.action === cb.dataset.action);
+    cb.checked = !!(rule && rule.enabled);
+  });
+}
+
+$('#ruleList').addEventListener('change', async (e) => {
+  const cb = e.target.closest('[data-rule-toggle]');
+  if (!cb) return;
+  const r = S.rules.find(x => x.id === cb.dataset.ruleToggle);
+  if (!r) return;
+  r.enabled = cb.checked;
+  try { await api('set_rule_enabled', { id: r.id, enabled: r.enabled }); }
+  catch (err){ toast('Не удалось сохранить правило'); }
+  toast(cb.checked ? 'Правило включено' : 'Правило выключено');
+});
+
+$('#ruleList').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-rule-del]');
+  if (!del) return;
+  const id = del.dataset.ruleDel;
+  try {
+    await api('delete_rule', { id });
+    S.rules = S.rules.filter(r => r.id !== id);
+    renderRules();
+    toast('Правило удалено');
+  } catch (err){
+    toast('Не удалось удалить правило');
+  }
+});
+
+function rulePlaceholder(kind){
+  return kind === 'process_name'
+    ? 'например, chrome.exe'
+    : kind === 'ip_cidr'
+      ? 'например, 10.0.0.0/8'
+      : kind === 'rule_set'
+        ? 'например, geosite-category-ru'
+        : 'например, youtube.com';
+}
+
+function openRuleModal(kind){
+  $('#ruleKind').value = kind || 'domain_suffix';
+  $('#ruleAction').value = 'proxy';
+  $('#ruleValue').value = '';
+  $('#ruleValue').placeholder = rulePlaceholder(kind || 'domain_suffix');
+  openModal('ruleModal');
+  setTimeout(() => $('#ruleValue').focus(), 60);
+}
+
+$('#ruleKind').addEventListener('change', (e) => {
+  $('#ruleValue').placeholder = rulePlaceholder(e.target.value);
+});
+
+$('#addRule').addEventListener('click', () => openRuleModal('domain_suffix'));
+$('#addAppRule').addEventListener('click', () => openRuleModal('process_name'));
+
+$('#ruleSave').addEventListener('click', async () => {
+  const kind = $('#ruleKind').value;
+  const value = $('#ruleValue').value.trim();
+  const action = $('#ruleAction').value;
+  if (!value){ toast('Укажи значение правила'); return; }
+  try {
+    const rule = await api('add_rule', { kind, value, action });
+    if (!S.rules.some(r => r.id === rule.id)) S.rules.push(rule);
+    renderRules();
+    closeModal('ruleModal');
+    toast('Правило добавлено');
+    if (S.connection.state === 'on') toast('Правило применится после переподключения');
+  } catch (e){
+    toast('Не удалось добавить: ' + errText(e));
+  }
+});
+
+/* ---------------- app rules ---------------- */
+$$('[data-app]').forEach(cb => {
+  cb.addEventListener('change', async () => {
+    const proc = cb.dataset.app;
+    const action = cb.dataset.action;
+    const sameProc = r => r.kind === 'process_name' && String(r.value).toLowerCase() === proc.toLowerCase();
+    const existing = S.rules.find(r => sameProc(r) && r.action === action);
+    const conflicts = S.rules.filter(r => sameProc(r) && r.action !== action);
+
+    try {
+      if (cb.checked){
+        for (const r of conflicts){
+          await api('delete_rule', { id: r.id });
+          S.rules = S.rules.filter(x => x.id !== r.id);
+        }
+        if (!existing){
+          const rule = await api('add_rule', { kind: 'process_name', value: proc, action });
+          if (!S.rules.some(r => r.id === rule.id)) S.rules.push(rule);
+        } else if (!existing.enabled){
+          existing.enabled = true;
+          await api('set_rule_enabled', { id: existing.id, enabled: true });
+        }
+        toast(proc + ' → ' + (action === 'direct' ? 'напрямую' : 'через VPN'));
+      } else {
+        const all = S.rules.filter(sameProc);
+        for (const r of all){
+          await api('delete_rule', { id: r.id });
+          S.rules = S.rules.filter(x => x.id !== r.id);
+        }
+        toast(proc + ' → по общим правилам');
+      }
+      renderRules();
+    } catch (e){
+      cb.checked = !cb.checked;
+      toast('Не удалось сохранить правило приложения');
+    }
+  });
+});
+
+/* ---------------- kill switch apps ---------------- */
+function ksApps(){
+  return Array.isArray(S.settings.killSwitchApps) ? S.settings.killSwitchApps.slice() : [];
+}
+function renderKsCustom(){
+  const el = $('#ksCustom');
+  if (!el) return;
+  const common = new Set($$('[data-ksapp]').map(cb => cb.dataset.ksapp.toLowerCase()));
+  const custom = ksApps().filter(x => !common.has(x.toLowerCase()));
+  el.innerHTML = custom.map(x =>
+    `<span class="ks-chip">${esc(x)}<button data-ksremove="${esc(x)}" title="Убрать">×</button></span>`
+  ).join('');
+}
+function syncKillApps(){
+  const list = ksApps().map(x => x.toLowerCase());
+  $$('[data-ksapp]').forEach(cb => {
+    cb.checked = list.includes(cb.dataset.ksapp.toLowerCase());
+  });
+  renderKsCustom();
+}
+
+$$('[data-ksapp]').forEach(cb => cb.addEventListener('change', () => {
+  const set = new Set(ksApps());
+  const name = cb.dataset.ksapp;
+  if (cb.checked){
+    set.add(name);
+  } else {
+    for (const x of [...set]) if (x.toLowerCase() === name.toLowerCase()) set.delete(x);
+  }
+  saveSettings({ killSwitchApps: [...set] }, {
+    toast: cb.checked ? name + ' закроется при обрыве' : name + ' останется открытым'
+  }).catch(() => {});
+}));
+
+$('#ksAppAdd').addEventListener('click', () => {
+  let name = $('#ksAppInput').value.trim();
+  if (!name){ toast('Укажи имя процесса'); return; }
+  if (!/\.exe$/i.test(name)) name += '.exe';
+  const set = new Set(ksApps());
+  if ([...set].some(x => x.toLowerCase() === name.toLowerCase())){
+    toast('Это приложение уже в списке');
+    return;
+  }
+  set.add(name);
+  $('#ksAppInput').value = '';
+  saveSettings({ killSwitchApps: [...set] }, { toast: name + ' добавлен в Kill Switch' }).catch(() => {});
+});
+$('#ksAppInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter'){ e.preventDefault(); $('#ksAppAdd').click(); }
+});
+
+$('#ksCustom').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ksremove]');
+  if (!b) return;
+  const name = b.dataset.ksremove;
+  const set = ksApps().filter(x => x.toLowerCase() !== name.toLowerCase());
+  saveSettings({ killSwitchApps: set }, { toast: name + ' убран из Kill Switch' }).catch(() => {});
+});
+
+/* ---------------- logs ---------------- */
+$('#openLogs').addEventListener('click', () => showLogs('Последние строки sing-box.'));
+async function showLogs(sub){
+  try {
+    const text = await api('get_logs', { lines: 90 });
+    $('#logText').value = text || 'Журнал пуст.';
+  } catch (_){
+    $('#logText').value = 'Не удалось прочитать журнал ядра.';
+  }
+  $('#logSub').textContent = sub || 'Последние строки sing-box.';
+  openModal('logModal');
+}
+
+$('#logCopy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#logText').value);
+    toast('Журнал скопирован');
+  } catch (_){
+    $('#logText').select();
+    document.execCommand('copy');
+    toast('Журнал скопирован');
+  }
+});
+
+/* ---------------- titlebar ---------------- */
+if (tauriWin){
+  $('#winMin').addEventListener('click', () => tauriWin.minimize());
+  $('#winMax').addEventListener('click', () => tauriWin.toggleMaximize());
+  $('#winClose').addEventListener('click', () => tauriWin.close());
+} else {
+  $('#winMin').addEventListener('click', () => toast('Доступно в приложении SideStep'));
+  $('#winMax').addEventListener('click', () => toast('Доступно в приложении SideStep'));
+  $('#winClose').addEventListener('click', () => toast('Доступно в приложении SideStep'));
+}
+
+/* ---------------- tooltips ---------------- */
+const tipEl = document.createElement('div');
+tipEl.className = 'tip';
+document.body.appendChild(tipEl);
+let tipTarget = null;
+
+function showTip(el){
+  if (!el || !el.dataset.tip) return;
+  tipTarget = el;
+  tipEl.textContent = el.dataset.tip;
+  tipEl.classList.add('show');
+  const r = el.getBoundingClientRect();
+  const t = tipEl.getBoundingClientRect();
+  let x = r.left + r.width / 2 - t.width / 2;
+  x = Math.max(10, Math.min(x, window.innerWidth - t.width - 10));
+  let y = r.top - t.height - 9;
+  if (y < 8) y = r.bottom + 9;
+  tipEl.style.left = x + 'px';
+  tipEl.style.top = y + 'px';
+}
+function hideTip(){
+  tipTarget = null;
+  tipEl.classList.remove('show');
+}
+document.addEventListener('pointerover', (e) => {
+  const q = e.target.closest && e.target.closest('.hintq');
+  if (q) showTip(q);
+});
+document.addEventListener('pointerout', (e) => {
+  const q = e.target.closest && e.target.closest('.hintq');
+  if (q && q === tipTarget) hideTip();
+});
+document.addEventListener('focusin', (e) => {
+  const q = e.target.closest && e.target.closest('.hintq');
+  if (q) showTip(q);
+});
+document.addEventListener('focusout', hideTip);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape'){
+    hideTip();
+    $$('.modal-back').forEach(m => m.hidden = true);
+  }
+});
+document.querySelector('.content').addEventListener('scroll', hideTip, { passive: true });
+window.addEventListener('resize', hideTip);
+
+/* ---------------- background field ----------------
+   Layered dot-matrix horizon: drifting perspective grid, travelling data
+   streaks, radar rings, and a glowing sine wave that rides the field. */
+const bgCanvas = $('#bgCanvas');
+const bctx = bgCanvas.getContext('2d');
+let bgT = 0;
+let bgRAF = 0;
+
+function bgFit(){
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  bgCanvas.width = Math.max(1, Math.floor(innerWidth * dpr));
+  bgCanvas.height = Math.max(1, Math.floor(innerHeight * dpr));
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function cssVar(name, fallback){
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function waveY(x, t, phase){
+  return Math.sin(x * 0.008 + t * 0.012 + phase) * 16
+    + Math.sin(x * 0.019 - t * 0.026 + phase * 2.3) * 7
+    + Math.sin(x * 0.047 + t * 0.008) * 2.5;
+}
+
+function bgDraw(){
+  const w = innerWidth, h = innerHeight;
+  if (!w || !h) return;
+  bctx.clearRect(0, 0, w, h);
+  const dark = document.documentElement.dataset.theme !== 'light';
+  const ink = dark ? '255,255,255' : '10,10,14';
+  const accent = cssVar('--accent', '#ffffff');
+  const t = bgT;
+
+  // 1. perspective grid drifting toward the viewer
+  const horizon = h * 0.70;
+  const vx = w * 0.5;
+  bctx.lineWidth = 1;
+  const cols = 26;
+  for (let i = -cols; i <= cols; i++){
+    const xBottom = vx + i * (w / 15);
+    const xTop = vx + i * (w / 130);
+    const a = 0.05 * (1 - Math.abs(i) / cols) + 0.012;
+    bctx.strokeStyle = `rgba(${ink},${a})`;
+    bctx.beginPath();
+    bctx.moveTo(xTop, horizon);
+    bctx.lineTo(xBottom, h);
+    bctx.stroke();
+  }
+  const rows = 11;
+  for (let r = 1; r <= rows; r++){
+    const f = (r / rows) ** 2.2;
+    const y = horizon + f * (h - horizon);
+    const a = 0.03 + f * 0.05;
+    bctx.strokeStyle = `rgba(${ink},${a})`;
+    bctx.beginPath();
+    bctx.moveTo(0, y);
+    bctx.lineTo(w, y);
+    bctx.stroke();
+  }
+
+  // 2. radar rings in the upper-right corner
+  const cx = w * 0.80, cy = h * 0.16;
+  for (let r = 1; r <= 3; r++){
+    bctx.strokeStyle = `rgba(${ink},${0.05 - r * 0.01})`;
+    bctx.beginPath();
+    bctx.arc(cx, cy, r * 70, 0, Math.PI * 2);
+    bctx.stroke();
+  }
+
+  // 3. travelling streak particles
+  for (let i = 0; i < 46; i++){
+    const phase = ((t * 0.0016 + i * 0.217) % 1);
+    const x = phase * (w + 80) - 40;
+    const lane = (i * 37) % 97 / 97;
+    const y0 = h * 0.12 + lane * h * 0.55;
+    const y1 = horizon + (lane * lane) * (h - horizon);
+    const y = y0 + (y1 - y0) * Math.min(1, phase * 1.6);
+    const env = Math.exp(-((x - w * 0.5) ** 2) / (2 * (w * 0.22) ** 2));
+    bctx.strokeStyle = `rgba(${ink},${0.03 + env * 0.16})`;
+    bctx.lineWidth = 1;
+    bctx.beginPath();
+    bctx.moveTo(x, y);
+    bctx.lineTo(x - 22 - lane * 30, y);
+    bctx.stroke();
+    bctx.fillStyle = `rgba(${ink},${0.05 + env * 0.35})`;
+    bctx.fillRect(x, y - 0.5, 1.4, 1.4);
+  }
+
+  // 4. wave bundle riding the mid-screen
+  const midY = h * 0.42;
+  const layers = 5;
+  for (let l = 0; l < layers; l++){
+    const off = (l - (layers - 1) / 2) * 11;
+    const weight = 1 - Math.abs(l - (layers - 1) / 2) / (layers / 1.4);
+    bctx.beginPath();
+    for (let x = -20; x <= w + 20; x += 3){
+      const yy = midY + off + waveY(x, t, l * 0.6);
+      if (x === -20) bctx.moveTo(x, yy); else bctx.lineTo(x, yy);
+    }
+    const g = bctx.createLinearGradient(0, 0, w, 0);
+    const peak = 0.14 + weight * 0.46;
+    g.addColorStop(0, `rgba(${ink},0)`);
+    g.addColorStop(0.18, `rgba(${ink},${peak * 0.25})`);
+    g.addColorStop(0.5, `rgba(${ink},${peak})`);
+    g.addColorStop(0.82, `rgba(${ink},${peak * 0.25})`);
+    g.addColorStop(1, `rgba(${ink},0)`);
+    bctx.strokeStyle = g;
+    bctx.lineWidth = l === Math.floor(layers / 2) ? 1.8 : 1;
+    bctx.shadowBlur = l === Math.floor(layers / 2) ? 18 : 0;
+    bctx.shadowColor = `rgba(${ink},${dark ? 0.6 : 0.3})`;
+    bctx.stroke();
+  }
+  bctx.shadowBlur = 0;
+
+  // 5. glow nodes on the main wave
+  for (let i = 0; i < 6; i++){
+    const x = w * (0.12 + i * 0.15);
+    const env = Math.exp(-((x - w * 0.5) ** 2) / (2 * (w * 0.24) ** 2));
+    const yy = midY + waveY(x, t, 0);
+    const pulse = 0.6 + 0.4 * Math.sin(t * 0.04 + i * 1.7);
+    bctx.beginPath();
+    bctx.arc(x, yy, 1.6 + env * 1.6, 0, Math.PI * 2);
+    bctx.fillStyle = `rgba(${ink},${(0.08 + env * 0.5) * pulse})`;
+    bctx.fill();
+    bctx.beginPath();
+    bctx.arc(x, yy, 7 + env * 9, 0, Math.PI * 2);
+    bctx.fillStyle = `rgba(${ink},${env * 0.03 * pulse})`;
+    bctx.fill();
+  }
+
+  // 6. accent beacon: a thin vertical scanning line matching the accent colour
+  const scanX = ((t * 0.9) % (w + 240)) - 120;
+  const sg = bctx.createLinearGradient(scanX - 60, 0, scanX + 60, 0);
+  sg.addColorStop(0, 'rgba(0,0,0,0)');
+  sg.addColorStop(0.5, hexA(accent, 0.10));
+  sg.addColorStop(1, 'rgba(0,0,0,0)');
+  bctx.fillStyle = sg;
+  bctx.fillRect(scanX - 60, 0, 120, h);
+
+  bgT++;
+}
+
+function hexA(color, a){
+  const c = String(color).trim();
+  if (c.startsWith('#') && (c.length === 7 || c.length === 4)){
+    let hex = c.slice(1);
+    if (hex.length === 3) hex = hex.split('').map(x => x + x).join('');
+    const n = parseInt(hex, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  return `rgba(255,255,255,${a})`;
+}
+
+function bgLoop(){
+  if (!bgRunning) return;
+  bgDraw();
+  bgRAF = requestAnimationFrame(bgLoop);
+}
+function startBg(){
+  if (bgRunning) return;
+  bgRunning = true;
+  bgRAF = requestAnimationFrame(bgLoop);
+}
+function stopBg(){
+  bgRunning = false;
+  if (bgRAF) cancelAnimationFrame(bgRAF);
+  bgRAF = 0;
+}
+window.addEventListener('resize', () => { bgFit(); if (!bgRunning) bgDraw(); });
+
+/* ---------------- cursor spotlight ----------------
+   A soft light that follows the pointer over the dot field. It is pure CSS
+   (two custom properties on the backdrop) so it never runs a canvas frame. */
+const spotlightEl = $('#spotlight');
+const backdropEl = document.querySelector('.backdrop');
+
+function placeSpot(x, y){
+  if (!backdropEl || !spotlightEl) return;
+  backdropEl.style.setProperty('--mx', x + 'px');
+  backdropEl.style.setProperty('--my', y + 'px');
+}
+
+document.addEventListener('pointermove', (e) => {
+  if (!spotlightEl) return;
+  if (!spotlightEl.classList.contains('on')) spotlightEl.classList.add('on');
+  placeSpot(e.clientX, e.clientY);
+}, { passive: true });
+
+document.addEventListener('pointerleave', () => {
+  if (spotlightEl) spotlightEl.classList.remove('on');
+});
+
+/* ---------------- boot ---------------- */
+function normalizeState(){
+  S.settings = { ...DEFAULT_SETTINGS, ...(S.settings || {}) };
+  S.settings.killSwitchApps = Array.isArray(S.settings.killSwitchApps) ? S.settings.killSwitchApps : [];
+  S.servers = Array.isArray(S.servers) ? S.servers : [];
+  S.rules = Array.isArray(S.rules) ? S.rules : [];
+  S.connection = S.connection || { state: 'off' };
+  if (!S.connection.state) S.connection.state = 'off';
+}
+
+async function boot(){
+  try {
+    S = await api('get_state');
+  } catch (e){
+    toast('Не удалось загрузить состояние: ' + errText(e));
+  }
+  normalizeState();
+
+  const last = S.settings.lastServer;
+  selectedId = (last && S.servers.some(s => s.id === last))
+    ? last
+    : (S.servers[0] ? S.servers[0].id : null);
+
+  bgFit();
+  applySettings(S.settings);
+  applyTheme(S.settings.theme, false);
+  applyAccent(S.settings.accent, false);
+  bgDraw();
+  startBg();
+  renderServers();
+  renderRules();
+  renderConnection(S.connection);
+  resetTraffic();
+
+  setInterval(poll, 1000);
+
+  if (S.settings.autoConnect && S.settings.lastServer && S.servers.some(s => s.id === S.settings.lastServer)){
+    setTimeout(() => {
+      if (S.connection.state === 'off') doConnect(S.settings.lastServer);
+    }, 900);
+  }
+}
+
+boot();
