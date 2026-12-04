@@ -66,6 +66,31 @@
 - Проверено на локальном тестовом VLESS-сервере. Для реального туннеля
   нужна рабочая ссылка на сервер.
 
+## Обновления через GitHub
+
+Клиент умеет проверять и устанавливать обновления: **Настройки → Обновления → Проверить**.
+Проверка идёт по адресу `https://github.com/<owner>/sidestep/releases/latest/download/latest.json`,
+подпись обновления проверяется публичным ключом, вшитым в приложение.
+
+Релиз собирается автоматически по тегу:
+
+```powershell
+# поднять версию в app/src-tauri/tauri.conf.json, затем:
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+GitHub Actions соберёт подписанный NSIS-установщик, `latest.json` и опубликует релиз.
+Клиенты увидят новую версию в «Проверить обновления».
+
+Секреты репозитория (Settings → Secrets and variables → Actions):
+
+- `TAURI_SIGNING_PRIVATE_KEY` — содержимое файла `C:\Users\Admin\.tauri\sidestep.key`
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — пусто (ключ без пароля)
+
+Приватный ключ нельзя коммитить. Публичный ключ уже прописан в
+`app/src-tauri/tauri.conf.json`.
+
 ## Сборка из исходников
 
 ```powershell
