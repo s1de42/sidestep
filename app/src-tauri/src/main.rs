@@ -799,8 +799,16 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("{e:#}"))?
         .ok_or_else(|| "Обновлений нет".to_string())?;
+    let app_handle = app.clone();
     update
-        .download_and_install(|_chunk, _total| {}, || {})
+        .download_and_install(
+            |_chunk, _total| {},
+            move || {
+                let state = app_handle.state::<AppState>();
+                stop_process(&state);
+                disable_proxy(&state);
+            },
+        )
         .await
         .map_err(|e| format!("{e:#}"))?;
     app.restart();
