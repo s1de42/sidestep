@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SideStep",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "app.sidestep.client",
   "build": {
     "frontendDist": "../ui"
@@ -13,12 +13,25 @@
         "title": "SideStep",
         "width": 1180,
         "height": 780,
-        "minWidth": 940,
-        "minHeight": 640,
+        "minWidth": 760,
+        "minHeight": 500,
         "decorations": false,
         "resizable": true,
-        "center": true,
-        "backgroundColor": "#06070c"
+        "center": true
+      },
+      {
+        "label": "traffic",
+        "title": "SideStep — трафик",
+        "url": "traffic.html",
+        "width": 860,
+        "height": 600,
+        "minWidth": 560,
+        "minHeight": 420,
+        "decorations": false,
+        "resizable": true,
+        "visible": false,
+        "backgroundColor": "#06070c",
+        "center": true
       }
     ],
     "withGlobalTauri": true,
@@ -36,13 +49,18 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": ["binaries/sing-box.exe", "binaries/rules"]
+    "resources": ["binaries/sing-box.exe", "binaries/rules"],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico"
+      }
+    }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3OUIxM0ExRTQ3RjdCRDYKUldUV2UzL2tvUk9iNStsOTQ0RU5XanVaVDI0RUFNOG9TbmtpTlRxdVhiS1hRd1BIRE83aEkzMTkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk3N0RDOEUzOTU5RDNBNDQKUldSRU9wMlY0OGg5bDJnbUcwVGF1SGFDSDBiNCtsaUluQTRRWFZLU2Q3dnVrWk5YaHJpOXNrcVEK",
       "endpoints": [
-        "https://github.com/OWNER/sidestep/releases/latest/download/latest.json"
+        "https://github.com/s1de42/sidestep/releases/latest/download/latest.json"
       ]
     }
   }

@@ -17,6 +17,8 @@ const histUp = new Array(HIST).fill(0);
 let servers = [];
 let last = { down: 0, up: 0, at: 0 };
 let peak = 0;
+let target = { down: 0, up: 0 };
+let shown = { down: 0, up: 0 };
 
 function fmtSpeed(v){
   if (!isFinite(v) || v <= 0) return '0.0';
@@ -38,8 +40,14 @@ function fmtTime(s){
 }
 function serverTitle(s){
   if (!s) return '';
-  const country = s.country && s.country !== 'Сервер' ? s.country : s.name;
-  return country;
+  return s.country && s.country !== 'Сервер' ? s.country : s.name;
+}
+function setText(el, value){
+  if (el && el.textContent !== value) el.textContent = value;
+}
+function setHtml(el, value){
+  if (!el) return;
+  if (el._last !== value){ el._last = value; el.innerHTML = value; }
 }
 
 /* ---------------- data ---------------- */
@@ -50,9 +58,10 @@ function applyPayload(p){
   const state = conn.state || 'off';
   const srv = servers.find(s => s.id === conn.serverId);
 
-  $('#twState').classList.toggle('on', state === 'on');
-  $('#twStateText').textContent = state === 'on' ? 'Защищено' : state === 'connecting' ? 'Подключение…' : state === 'error' ? 'Ошибка' : 'Не подключено';
-  $('#twServer').textContent = srv ? (serverTitle(srv) + ' · ' + srv.protocol + ' · ' + srv.host) : '—';
+  const pill = $('#twState');
+  if (pill) pill.classList.toggle('on', state === 'on');
+  setText($('#twStateText'), state === 'on' ? 'Защищено' : state === 'connecting' ? 'Подключение…' : state === 'error' ? 'Ошибка' : 'Не подключено');
+  setText($('#twServer'), srv ? (serverTitle(srv) + ' · ' + srv.protocol + ' · ' + srv.host) : '—');
 
   const now = Date.now();
   let down = 0, up = 0;
@@ -63,28 +72,35 @@ function applyPayload(p){
   }
   if (state === 'on') last = { down: conn.down || 0, up: conn.up || 0, at: now };
   else if (state !== 'connecting'){ last = { down: 0, up: 0, at: 0 }; }
-
   if (state !== 'on'){ down = 0; up = 0; }
 
+  target = { down, up };
   histDown.push(down); histDown.shift();
   histUp.push(up); histUp.shift();
   peak = Math.max(peak, down, up);
 
-  $('#twDown').innerHTML = fmtSpeed(down) + ' <small>Мбит/с</small>';
-  $('#twUp').innerHTML = fmtSpeed(up) + ' <small>Мбит/с</small>';
-  $('#twTotalDown').textContent = fmtBytes(conn.down || 0);
-  $('#twTotalUp').textContent = fmtBytes(conn.up || 0);
-  $('#twPeak').innerHTML = fmtSpeed(peak) + ' <small>Мбит/с</small>';
-  $('#twSession').textContent = fmtTime(conn.since ? (now - conn.since) / 1000 : 0);
+  setText($('#twTotalDown'), fmtBytes(conn.down || 0));
+  setText($('#twTotalUp'), fmtBytes(conn.up || 0));
+  setHtml($('#twPeak'), fmtSpeed(peak) + ' <small>Мбит/с</small>');
+  setText($('#twSession'), fmtTime(conn.since ? (now - conn.since) / 1000 : 0));
 
   const totalSec = conn.since ? Math.max(1, (now - conn.since) / 1000) : 0;
   const avg = totalSec ? ((conn.down || 0) + (conn.up || 0)) * 8 / 1e6 / totalSec : 0;
-  $('#twAvg').innerHTML = fmtSpeed(avg) + ' <small>Мбит/с</small>';
+  setHtml($('#twAvg'), fmtSpeed(avg) + ' <small>Мбит/с</small>');
 
-  const srvName = srv ? serverTitle(srv) : '';
-  $('#twFoot').textContent = srv
-    ? (srv.protocol + ' · ' + srv.host + ':' + srv.port + (srv.ping != null ? ' · ' + srv.ping + ' мс' : '') + ' · ' + srvName)
-    : 'Сервер не выбран';
+  setText($('#twFoot'), srv
+    ? (srv.protocol + ' · ' + srv.host + ':' + srv.port + (srv.ping != null ? ' · ' + srv.ping + ' мс' : '') + ' · ' + serverTitle(srv))
+    : 'Сервер не выбран');
+}
+
+function paintSpeeds(){
+  shown.down += (target.down - shown.down) * 0.16;
+  shown.up += (target.up - shown.up) * 0.16;
+  if (Math.abs(target.down - shown.down) < 0.004) shown.down = target.down;
+  if (Math.abs(target.up - shown.up) < 0.004) shown.up = target.up;
+  setHtml($('#twDown'), fmtSpeed(shown.down) + ' <small>Мбит/с</small>');
+  setHtml($('#twUp'), fmtSpeed(shown.up) + ' <small>Мбит/с</small>');
+  requestAnimationFrame(paintSpeeds);
 }
 
 let demoConn = null;
@@ -93,7 +109,7 @@ function startDemo(){
   setInterval(() => {
     if (!demoConn) return;
     if (demoConn.state === 'on'){
-      applyPayload({ ...demoConn, down: (demoConn.down || 0) + Math.floor(200000 + Math.random() * 2_500_000), up: (demoConn.up || 0) + Math.floor(40000 + Math.random() * 900_000) });
+      applyPayload({ connection: { ...demoConn, down: (demoConn.down || 0) + Math.floor(200000 + Math.random() * 2_500_000), up: (demoConn.up || 0) + Math.floor(40000 + Math.random() * 900_000) }, servers: demoConn.servers });
     } else {
       applyPayload(demoConn);
     }
@@ -102,8 +118,10 @@ function startDemo(){
 
 async function boot(){
   if (!DEMO){
-    // Prefer IPC from the main window (fast, no extra load on the core).
-    new BroadcastChannel(CHANNEL).onmessage = (ev) => applyPayload(ev.data);
+    // The main window pushes state over IPC; no extra load on the core.
+    try {
+      new BroadcastChannel(CHANNEL).onmessage = (ev) => applyPayload(ev.data);
+    } catch (_) {}
   }
   try {
     if (!DEMO){
@@ -112,11 +130,14 @@ async function boot(){
     }
   } catch (_) {}
   if (DEMO){
-    demoConn = { state: 'on', serverId: 'demo', since: Date.now() - 1000 * 60 * 3, down: 0, up: 0,
+    demoConn = {
+      connection: { state: 'on', serverId: 'demo', since: Date.now() - 1000 * 60 * 3, down: 0, up: 0 },
       servers: [
         { id: 'demo', name: 'Нидерланды · Амстердам', country: '🇳🇱 Амстердам', code: 'NL', host: 'nl.example.com', port: 443, protocol: 'VLESS · Reality', ping: 34 },
         { id: 'demo2', name: 'Германия · Франкфурт', country: '🇩🇪 Франкфурт', code: 'DE', host: 'de.example.com', port: 443, protocol: 'Hysteria2', ping: 48 }
-      ] };
+      ]
+    };
+    applyPayload(demoConn);
     startDemo();
   }
 }
@@ -143,7 +164,6 @@ function drawChart(){
   if (!w || !h) return;
   ctx.clearRect(0, 0, w, h);
 
-  // grid
   ctx.strokeStyle = css('--line');
   ctx.lineWidth = 1;
   for (let i = 1; i < 5; i++){
@@ -156,9 +176,10 @@ function drawChart(){
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
   }
 
-  const max = Math.max(5, ...histDown, ...histUp) * 1.15;
+  const top = Math.max(0, ...histDown, ...histUp);
+  const max = Math.max(5, top) * 1.15;
   const step = w / (HIST - 1);
-  const y = v => h - 6 - (v / max) * (h - 18);
+  const y = v => h - 18 - (v / max) * (h - 34);
 
   const series = [
     { data: histDown, color: css('--ok') },
@@ -166,7 +187,6 @@ function drawChart(){
   ];
   for (const s of series){
     const pts = s.data.map((v, i) => [i * step, y(v)]);
-    // fill
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, hexA(s.color, .18));
     grad.addColorStop(1, hexA(s.color, 0));
@@ -186,102 +206,49 @@ function drawChart(){
     ctx.stroke();
   }
 
-  // last label
-  const dl = histDown[HIST - 1], ul = histUp[HIST - 1];
-  ctx.save();
-  ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
-  ctx.font = '10px Consolas, monospace';
-  ctx.fillStyle = css('--dim');
-  ctx.fillText(fmtSpeed(max) + ' Мбит/с', 8, 14);
-  ctx.restore();
-  void dl; void ul;
+  setText($('#chartMax'), 'макс ' + fmtSpeed(top) + ' Мбит/с');
 }
 
 function hexA(color, a){
-  const c = color.trim();
+  const c = String(color || '').trim();
   if (c.startsWith('#')){
     let hex = c.slice(1);
     if (hex.length === 3) hex = hex.split('').map(x => x + x).join('');
     const n = parseInt(hex, 16);
-    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+    if (Number.isFinite(n)) return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
-  return c;
+  return c || `rgba(255,255,255,${a})`;
 }
 
 window.addEventListener('resize', fit);
 setInterval(drawChart, 1000);
 
-/* ---------------- background flow ---------------- */
-const bg = $('#bgCanvas');
-const bctx = bg.getContext('2d');
-let t = 0;
-function bgFit(){
-  const dpr = window.devicePixelRatio || 1;
-  bg.width = Math.floor(innerWidth * dpr);
-  bg.height = Math.floor(innerHeight * dpr);
-  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-function bgDraw(){
-  const w = innerWidth, h = innerHeight;
-  bctx.clearRect(0, 0, w, h);
-  const dark = document.documentElement.dataset.theme !== 'light';
-  const base = dark ? '255,255,255' : '0,0,0';
-  // sine wave
-  const midY = h * .42;
-  for (let layer = 0; layer < 2; layer++){
-    bctx.beginPath();
-    for (let x = 0; x <= w; x += 6){
-      const env = Math.exp(-Math.pow((x - w / 2) / (w * .42), 2));
-      const yy = midY + Math.sin(x * .012 + t * .02 + layer * 1.7) * (18 + layer * 10)
-        + Math.sin(x * .031 - t * .05) * 7;
-      if (x === 0) bctx.moveTo(x, yy); else bctx.lineTo(x, yy);
-      void env;
-    }
-    const g = bctx.createLinearGradient(0, 0, w, 0);
-    g.addColorStop(0, `rgba(${base},0)`);
-    g.addColorStop(.5, `rgba(${base},${layer ? .18 : .32})`);
-    g.addColorStop(1, `rgba(${base},0)`);
-    bctx.strokeStyle = g;
-    bctx.lineWidth = layer ? 1 : 1.6;
-    bctx.shadowBlur = layer ? 0 : 14;
-    bctx.shadowColor = `rgba(${base},.55)`;
-    bctx.stroke();
-  }
-  // travelling particles
-  for (let i = 0; i < 26; i++){
-    const ph = (t * .004 + i * .137) % 1;
-    const x = ph * w;
-    const env = Math.exp(-Math.pow((x - w / 2) / (w * .46), 2));
-    const yy = midY + Math.sin(x * .012 + t * .02) * 18 + Math.sin(x * .031 - t * .05) * 7;
-    bctx.beginPath();
-    bctx.arc(x, yy, 1.2 + env * 1.2, 0, Math.PI * 2);
-    bctx.fillStyle = `rgba(${base},${.12 + env * .5})`;
-    bctx.fill();
-  }
-  t++;
-}
-function bgLoop(){
-  if (!document.documentElement.classList.contains('no-anim')){
-    bgDraw();
-    requestAnimationFrame(bgLoop);
-  } else {
-    bgDraw();
-  }
-}
-
 /* ---------------- titlebar ---------------- */
+const closeBtn = $('#winClose');
+const minBtn = $('#winMin');
 if (tauriWin){
-  $('#winClose').addEventListener('click', () => tauriWin.close());
+  closeBtn.addEventListener('click', () => tauriWin.close());
+  if (minBtn) minBtn.addEventListener('click', () => tauriWin.minimize());
 } else {
-  $('#winClose').addEventListener('click', () => window.close());
+  closeBtn.addEventListener('click', () => window.close());
+  if (minBtn) minBtn.addEventListener('click', () => {});
 }
 
-bgFit();
-window.addEventListener('resize', bgFit);
+/* ---------------- spotlight ---------------- */
+const spotEl = document.getElementById('spot');
+let sx = innerWidth / 2, sy = innerHeight / 2, tx = sx, ty = sy, spotOn = false;
+function spotLoop(){
+  sx += (tx - sx) * 0.12;
+  sy += (ty - sy) * 0.12;
+  if (spotEl) spotEl.style.transform = 'translate3d(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px,0)';
+  requestAnimationFrame(spotLoop);
+}
 document.addEventListener('pointermove', (e) => {
-  document.body.style.setProperty('--mx', e.clientX + 'px');
-  document.body.style.setProperty('--my', e.clientY + 'px');
+  tx = e.clientX; ty = e.clientY;
+  if (spotEl && !spotOn){ spotEl.style.opacity = '1'; spotOn = true; }
 }, { passive: true });
-bgLoop();
-fit();
+
+requestAnimationFrame(fit);
+spotLoop();
+paintSpeeds();
 boot();

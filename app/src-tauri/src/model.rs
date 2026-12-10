@@ -25,6 +25,8 @@ pub struct Server {
     pub c1: String,
     #[serde(default)]
     pub c2: String,
+    #[serde(default)]
+    pub ai: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +50,8 @@ pub struct Settings {
     pub adblock: bool,
     pub bypass_ru: bool,
     pub animations: bool,
+    pub compact: bool,
+    pub glass: bool,
     pub last_server: Option<String>,
 }
 
@@ -59,7 +63,7 @@ impl Default for Settings {
             accent2: "#2fd6ff".into(),
             port: 20808,
             dns: "cloudflare".into(),
-            mode: "smart".into(),
+            mode: "rules".into(),
             tun: false,
             system_proxy: true,
             kill_switch: false,
@@ -70,8 +74,10 @@ impl Default for Settings {
             minimize_to_tray: true,
             ipv6: true,
             adblock: true,
-            bypass_ru: true,
+            bypass_ru: false,
             animations: true,
+            compact: false,
+            glass: true,
             last_server: None,
         }
     }

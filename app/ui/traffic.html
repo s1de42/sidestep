@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -29,28 +29,33 @@
   html[data-theme="light"]{color-scheme:light;--bg:#f4f5f7;--panel:#fff;--panel-2:#f7f8fa;--raise:#eef0f3;--line:#e1e3e8;--line-2:#cfd2da;--text:#141519;--muted:#5f626b;--dim:#8c8f98;--dot:rgba(0,0,0,.06)}
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
-  body{font-family:var(--font);color:var(--text);background:var(--bg);overflow:hidden;font-size:13px;-webkit-font-smoothing:antialiased}
+  html{background:#06070c}
+  body{font-family:var(--font);color:var(--text);background:var(--bg);overflow:hidden;font-size:13px;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
+
   button{background:none;border:0;cursor:pointer;color:inherit;font:inherit}
-  .tw-wrap{height:100vh;display:flex;flex-direction:column;position:relative;overflow:hidden}
+  .tw-wrap{height:100vh;display:flex;flex-direction:column;position:relative;overflow:hidden;background:var(--bg)}
+
   .bg{position:absolute;inset:0;pointer-events:none;opacity:.8}
   .bg .dots{position:absolute;inset:0;background-image:radial-gradient(var(--dot) 1px,transparent 1.2px);background-size:18px 18px;-webkit-mask-image:radial-gradient(90% 70% at 50% 40%,#000 30%,transparent 100%);mask-image:radial-gradient(90% 70% at 50% 40%,#000 30%,transparent 100%)}
-  .bg .spot{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle 220px at var(--mx,50%) var(--my,50%),rgba(255,255,255,.045),rgba(255,255,255,.012) 45%,transparent 72%);opacity:0;transition:opacity .35s}
-  body:hover .bg .spot{opacity:1}
-  html[data-theme="light"] .bg .spot{background:radial-gradient(circle 220px at var(--mx,50%) var(--my,50%),rgba(10,12,20,.05),rgba(10,12,20,.015) 45%,transparent 72%)}
-  .bg canvas{position:absolute;inset:0;width:100%;height:100%}
+  .bg .spot{position:absolute;left:0;top:0;width:440px;height:440px;margin:-220px 0 0 -220px;pointer-events:none;background:radial-gradient(circle at center,rgba(255,255,255,.045),rgba(255,255,255,.012) 45%,transparent 72%);opacity:0;transition:opacity .35s;will-change:transform}
+  html[data-theme="light"] .bg .spot{background:radial-gradient(circle at center,rgba(10,12,20,.05),rgba(10,12,20,.015) 45%,transparent 72%)}
   .bg::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 50%,transparent 40%,var(--bg) 100%)}
+
   .head{height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;padding-left:14px;border-bottom:1px solid var(--line);position:relative;z-index:3;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(8px)}
+
   .head .b{display:flex;align-items:center;gap:9px;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
-  .head .b svg{width:15px;height:15px;stroke:var(--accent);fill:none;stroke-width:1.7}
+  .head .b .mark{width:17px;height:17px;border-radius:3px;object-fit:cover;display:block}
   .win{display:flex;height:100%}
-  .win button{width:44px;height:100%;display:grid;place-items:center;color:var(--muted);transition:.14s}
+  .win button{width:44px;height:100%;display:grid;place-items:center;color:var(--muted);transition:background .14s,color .14s}
   .win button:hover{background:var(--raise);color:var(--text)}
+  .win button.close:hover{background:#c62b3c;color:#fff}
   .win svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.4}
   .body{position:relative;z-index:2;flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
   .body::-webkit-scrollbar{width:9px}
   .body::-webkit-scrollbar-thumb{background:var(--line-2);border:2px solid transparent;background-clip:content-box;border-radius:5px}
   .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-  .stat{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  .stat{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);transition:border-color .18s ease}
+  .stat:hover{border-color:var(--line-2)}
   .stat .k{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
   .stat .v{font-size:19px;font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums;font-family:var(--mono)}
   .stat .v small{font-size:10px;color:var(--muted);font-weight:400;margin-left:3px;font-family:var(--font)}
@@ -58,35 +63,47 @@
   .chart{flex:1;min-height:190px;border:1px solid var(--line);border-radius:8px;background:var(--panel);position:relative;overflow:hidden}
   .chart canvas{position:absolute;inset:0;width:100%;height:100%}
   .chart .cap{position:absolute;left:12px;top:10px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);z-index:2}
+  .chart .max{position:absolute;left:12px;bottom:9px;font-size:10px;font-family:var(--mono);color:var(--dim);z-index:2;font-variant-numeric:tabular-nums}
   .legend{display:flex;gap:14px;font-size:11px;color:var(--muted);position:absolute;right:12px;top:10px;z-index:2}
   .legend i{display:inline-block;width:9px;height:2px;vertical-align:middle;margin-right:5px}
   .foot{font-size:10.5px;color:var(--dim);text-align:center;font-family:var(--mono)}
   .row{display:flex;gap:10px;align-items:center}
-  .badge{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:5px;border:1px solid var(--line-2);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:var(--panel)}
+  .badge{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:5px;border:1px solid var(--line-2);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:var(--panel);transition:color .2s,border-color .2s}
   .badge.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
   .badge .d{width:6px;height:6px;border-radius:50%;background:currentColor}
-  .badge.on .d{box-shadow:0 0 8px var(--ok)}
+  .badge.on .d{animation:breathe 2.8s ease-in-out infinite}
+  @keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .grid .stat{animation:fadeUp .3s cubic-bezier(.2,.7,.2,1) both}
+  .grid .stat:nth-child(2){animation-delay:.04s}
+  .grid .stat:nth-child(3){animation-delay:.08s}
+  .grid .stat:nth-child(4){animation-delay:.12s}
+  .chart{animation:fadeUp .34s .1s cubic-bezier(.2,.7,.2,1) both}
+  .row:last-of-type .stat{animation:fadeUp .3s .16s cubic-bezier(.2,.7,.2,1) both}
+  #fatal{position:fixed;left:12px;right:12px;bottom:12px;z-index:99;padding:10px 12px;border:1px solid var(--bad);border-radius:6px;background:color-mix(in srgb,var(--bad) 14%,var(--bg));color:var(--text);font:11.5px/1.5 var(--mono);white-space:pre-wrap}
+  @media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 </style>
 </head>
 <body>
 <div class="tw-wrap">
-  <div class="bg"><div class="dots"></div><div class="spot" id="spot"></div><canvas id="bgCanvas"></canvas></div>
+  <div class="bg"><div class="dots"></div><div class="spot" id="spot"></div></div>
   <header class="head" data-tauri-drag-region>
     <div class="b" data-tauri-drag-region>
-      <svg viewBox="0 0 24 24"><path d="M3 17l4-6 3 3 4-7 3 4 4-5"/><path d="M3 21h18"/></svg>
+      <img src="logo.png" class="mark" alt="">
       SideStep · Трафик
     </div>
     <div class="win">
-      <button id="winClose" title="Закрыть"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+      <button id="winMin" title="Свернуть"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button id="winClose" class="close" title="Закрыть"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
     </div>
   </header>
 
   <div class="body">
     <div class="row">
       <span class="badge" id="twState"><span class="d"></span><span id="twStateText">Не подключено</span></span>
-      <span style="font-size:11.5px;color:var(--dim);font-family:var(--mono)" id="twServer">—</span>
+      <span style="font-size:11.5px;color:var(--dim);font-family:var(--mono);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="twServer">—</span>
       <span style="flex:1"></span>
-      <span style="font-size:11px;color:var(--dim)">Обновляется каждую секунду</span>
+      <span style="font-size:11px;color:var(--dim);white-space:nowrap">Обновляется каждую секунду</span>
     </div>
 
     <div class="grid">
@@ -97,8 +114,9 @@
     </div>
 
     <div class="chart">
-      <div class="cap">Скорость за последние 3 минуты</div>
+      <div class="cap">Скорость · последние 3 минуты</div>
       <div class="legend"><span><i style="background:var(--ok)"></i>Загрузка</span><span><i style="background:var(--accent)"></i>Отдача</span></div>
+      <span class="max" id="chartMax">макс 0.0 Мбит/с</span>
       <canvas id="chart"></canvas>
     </div>
 
@@ -111,6 +129,18 @@
     <div class="foot" id="twFoot">—</div>
   </div>
 </div>
+<div id="fatal" hidden></div>
+<script>
+  window.addEventListener('error', function(e){
+    var f = document.getElementById('fatal');
+    if (f && !f.hidden) return;
+    if (f){ f.hidden = false; f.textContent = 'Ошибка окна трафика: ' + (e.message || e.type) + (e.filename ? '\n' + e.filename + ':' + e.lineno : ''); }
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var f = document.getElementById('fatal');
+    if (f){ f.hidden = false; f.textContent = 'Ошибка окна трафика: ' + (e.reason && e.reason.message ? e.reason.message : e.reason); }
+  });
+</script>
 <script src="traffic.js"></script>
 </body>
 </html>

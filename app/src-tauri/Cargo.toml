@@ -1,6 +1,6 @@
 [package]
 name = "sidestep"
-version = "0.1.0"
+version = "0.1.1"
 description = "SideStep VPN client"
 edition = "2021"
 rust-version = "1.77"
@@ -21,7 +21,7 @@ url = "2"
 percent-encoding = "2"
 base64 = "0.22"
 winreg = "0.52"
-windows-sys = { version = "0.59", features = ["Win32_Networking_WinInet", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_Networking_WinInet", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 anyhow = "1"
 
 [profile.release]

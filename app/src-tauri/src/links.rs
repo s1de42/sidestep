@@ -89,6 +89,7 @@ fn build_server(
         favorite: false,
         c1,
         c2,
+        ai: String::new(),
     }
 }
 

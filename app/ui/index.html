@@ -51,6 +51,7 @@
     --line:#e1e3e8; --line-2:#cfd2da; --text:#141519; --muted:#5f626b; --dim:#8c8f98;
     --dot:rgba(0,0,0,.07);
   }
+  :root,html[data-theme="black"]{color-scheme:dark}
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
   body{
@@ -60,7 +61,10 @@
     overflow:hidden;
     -webkit-font-smoothing:antialiased;
     font-size:13px;
+    user-select:none;
+    -webkit-user-select:none;
   }
+  input,textarea,[contenteditable="true"]{user-select:text;-webkit-user-select:text}
   button,input,select,textarea{font:inherit;color:inherit}
   button{background:none;border:0;cursor:pointer}
   svg{display:block}
@@ -89,13 +93,15 @@
     mask-image:radial-gradient(80% 70% at 50% 45%, #000 30%, transparent 100%);
   }
   .backdrop .spotlight{
-    position:absolute;inset:0;pointer-events:none;
-    background:radial-gradient(circle 240px at var(--mx,50%) var(--my,50%), rgba(255,255,255,.05), rgba(255,255,255,.016) 45%, transparent 72%);
+    position:absolute;left:0;top:0;width:480px;height:480px;margin:-240px 0 0 -240px;
+    pointer-events:none;
+    background:radial-gradient(circle at center, rgba(255,255,255,.05), rgba(255,255,255,.016) 45%, transparent 72%);
     opacity:0;transition:opacity .35s ease;
+    will-change:transform;
   }
   .backdrop .spotlight.on{opacity:1}
   html[data-theme="light"] .backdrop .spotlight{
-    background:radial-gradient(circle 240px at var(--mx,50%) var(--my,50%), rgba(10,12,20,.055), rgba(10,12,20,.018) 45%, transparent 72%);
+    background:radial-gradient(circle at center, rgba(10,12,20,.055), rgba(10,12,20,.018) 45%, transparent 72%);
   }
 
   .topbar{
@@ -109,8 +115,9 @@
   .brand{display:flex;align-items:center;gap:10px}
   .brand .mark{
     width:26px;height:26px;border-radius:6px;border:1px solid var(--line-2);
-    display:grid;place-items:center;color:var(--accent);background:var(--panel);
+    display:grid;place-items:center;color:var(--accent);background:var(--panel);overflow:hidden;
   }
+  .brand .mark img{width:100%;height:100%;object-fit:cover;display:block}
   .brand .mark svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:square}
   .brand b{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
   .brand small{font-size:10px;color:var(--dim);letter-spacing:.16em;text-transform:uppercase;margin-left:2px}
@@ -151,8 +158,17 @@
 
   .page{display:none}
   .page.active{display:block}
+  #page-connect.active{display:flex;flex-direction:column;min-height:100%}
+  .servers-card{flex:1;display:flex;flex-direction:column;min-height:250px}
+  .servers-card .tbl-body{flex:1;min-height:180px;max-height:none}
+  .srv-bar{display:flex;align-items:center;gap:12px;padding:12px 14px 8px;flex-wrap:wrap}
+  .srv-bar .search{max-width:260px;min-width:160px;flex:1;margin-right:auto}
+  .srv-bar .search .field{height:26px;font-size:11.5px;padding-left:27px}
+  .srv-bar .search svg{width:12px;height:12px;left:9px}
 
   .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px}
+  .page-head > div:first-child{min-width:0}
+  .page-head .pill{flex:0 0 auto}
   .page-head h1{font-size:20px;font-weight:600;letter-spacing:.01em}
   .page-head .sub{font-size:12px;color:var(--muted);margin-top:3px}
 
@@ -233,7 +249,8 @@
   }
   .status-card .pulse svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:square;stroke-linejoin:miter}
   .status-card .sc-name{font-size:16px;font-weight:600;letter-spacing:.01em}
-  .status-card .sc-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .status-card .sc-sub{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .status-card .sc-top > div{min-width:0}
   .status-card .sc-actions{display:flex;align-items:center;gap:8px}
   .status-card .btn.connect{height:32px;padding:0 16px;font-size:12.5px}
   .status-card .btn.icon{width:32px;height:32px;padding:0}
@@ -241,14 +258,13 @@
 
   [data-state="on"] .status-card{border-color:color-mix(in srgb, var(--ok) 30%, var(--line))}
   [data-state="on"] .status-card .pulse{color:var(--ok);border-color:color-mix(in srgb, var(--ok) 40%, var(--line-2))}
-  [data-state="on"] .status-card .pulse{animation:none}
+  [data-state="on"] .status-card .pulse{animation:breathe 3.4s ease-in-out infinite}
   [data-state="connecting"] .status-card .pulse{color:var(--warn);animation:blink 1s steps(2) infinite}
   [data-state="off"] .status-card .pulse{color:var(--dim)}
   @keyframes blink{50%{opacity:.35}}
 
   /* wave strip */
-  .wave-strip{position:relative;height:38px;margin:-2px -18px -18px;overflow:hidden;border-top:1px solid var(--line);background:var(--bg)}
-  .wave-strip canvas{position:absolute;inset:0;width:100%;height:100%}
+  .wave-strip{display:none}
 
   .net-card{padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
   .net-row{display:flex;align-items:center;justify-content:space-between}
@@ -262,7 +278,7 @@
   /* server table */
   .srv-table{display:flex;flex-direction:column}
   .tbl-head,.tbl-row{
-    display:grid;grid-template-columns:22px minmax(0,1.7fr) 70px 64px 26px 28px;align-items:center;gap:10px;
+    display:grid;grid-template-columns:22px minmax(0,1fr) minmax(58px,74px) 62px 26px 28px;align-items:center;gap:10px;
     padding:0 12px;height:38px;
   }
   .tbl-head{
@@ -282,8 +298,8 @@
   .tbl-row .nm{min-width:0;display:flex;flex-direction:column;gap:1px}
   .tbl-row .nm b{font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:7px}
   .tbl-row .nm em{font-style:normal;font-size:10.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tbl-row .pr{font-size:10.5px;color:var(--muted);text-align:right;font-family:var(--mono)}
-  .tbl-row .pg{font-size:11.5px;text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+  .tbl-row .pr{font-size:10.5px;color:var(--muted);text-align:right;font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tbl-row .pg{font-size:11.5px;text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);overflow:hidden}
   .tbl-row .pg.g{color:var(--ok)}.tbl-row .pg.y{color:var(--warn)}.tbl-row .pg.r{color:var(--bad)}
   .tbl-row .st{color:var(--star,#4b4b52);display:grid;place-items:center;padding:2px;border-radius:3px}
   .tbl-row .st:hover{color:var(--warn)}
@@ -361,7 +377,8 @@
   .wheel svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.6}
 
   .about{display:flex;align-items:center;gap:12px}
-  .about .mark{width:34px;height:34px;border-radius:6px}
+  .about .mark{width:34px;height:34px;border-radius:6px;overflow:hidden}
+  .about .mark img{width:100%;height:100%;object-fit:cover;display:block}
   .about b{font-size:13px}
   .about span{display:block;font-size:11px;color:var(--dim);margin-top:2px}
 
@@ -414,6 +431,50 @@
   .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 
   .empty{padding:34px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line-2);border-radius:8px}
+
+  /* AI badge on servers that reach Claude/Gemini */
+  .ai-badge{
+    font-size:9px;font-weight:700;letter-spacing:.06em;padding:1px 4px;border-radius:3px;
+    color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);
+    background:color-mix(in srgb,var(--ok) 10%,transparent);
+  }
+
+  /* compact mode: smaller window content, tighter rows */
+  html.compact .content{padding:9px 11px 14px}
+  html.compact .topbar{height:40px;flex-basis:40px;padding-left:10px}
+  html.compact .brand .mark{width:22px;height:22px}
+  html.compact .brand small{display:none}
+  html.compact .rail{flex-basis:46px;padding:6px 0 8px;gap:2px}
+  html.compact .nav-btn{width:38px;height:34px;gap:2px}
+  html.compact .nav-btn span{display:none}
+  html.compact .nav-btn svg{width:16px;height:16px}
+  html.compact .page-head{margin-bottom:9px}
+  html.compact .page-head h1{font-size:15px}
+  html.compact .page-head .sub{display:none}
+  html.compact .card.pad{padding:10px}
+  html.compact .card-title{margin-bottom:8px}
+  html.compact .connect-top{gap:8px;margin-bottom:8px}
+  html.compact .status-card{padding:10px;min-height:0;gap:8px}
+  html.compact .status-card .sc-name{font-size:14px}
+  html.compact .status-card .sc-sub{font-size:10.5px}
+  html.compact .status-card .pulse{width:28px;height:28px}
+  html.compact .status-card .btn.connect{height:27px;font-size:11.5px;padding:0 12px}
+  html.compact .status-card .btn.icon{width:27px;height:27px}
+  html.compact .net-card{padding:10px;gap:6px}
+  html.compact .net-row .v{font-size:13px}
+  html.compact .spark{height:24px}
+  html.compact .tbl-head,html.compact .tbl-row{height:29px}
+  html.compact .tbl-body{max-height:170px!important}
+  html.compact .tbl-row .nm b{font-size:11.5px}
+  html.compact .tbl-row .nm em{font-size:9.5px}
+  html.compact .btn{height:24px;font-size:11px;padding:0 9px}
+  html.compact .seg button{height:22px;padding:0 8px;font-size:11px}
+  html.compact .settings-grid,html.compact .rules-grid{gap:9px}
+  html.compact .set-row{padding:7px 0}
+  html.compact .set-row .sl > span{display:none}
+  html.compact .toolbar{margin-bottom:8px}
+  html.compact .mode-hint{font-size:11px}
+  html.compact .empty{padding:18px 12px}
   .empty b{display:block;color:var(--text);font-size:13px;font-weight:600;margin-bottom:5px}
   .empty p{font-size:11.5px;color:var(--dim);line-height:1.55;max-width:340px;margin:0 auto 12px}
 
@@ -442,6 +503,42 @@
   .tw-legend i{display:inline-block;width:8px;height:2px;vertical-align:middle;margin-right:5px}
   .tw-foot{font-size:10.5px;color:var(--dim);text-align:center;font-family:var(--mono)}
 
+  /* ---------- motion ---------- */
+  @keyframes fadeUp{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  @keyframes popIn{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+  @keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}
+
+  .page.active > *{animation:fadeUp .26s cubic-bezier(.2,.7,.2,1) both}
+  .page.active > *:nth-child(2){animation-delay:.035s}
+  .page.active > *:nth-child(3){animation-delay:.07s}
+  .page.active > *:nth-child(4){animation-delay:.105s}
+  .page.active > *:nth-child(5){animation-delay:.14s}
+  .page.active > *:nth-child(6){animation-delay:.175s}
+
+  .card{transition:border-color .2s ease,background-color .2s ease}
+  .status-card{transition:border-color .28s ease,box-shadow .28s ease}
+  [data-state="on"] .status-card{box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 10%,transparent)}
+
+  .btn{transition:transform .12s ease,background-color .16s ease,border-color .16s ease,color .16s ease,opacity .16s ease}
+  .btn:active{transform:translateY(1px) scale(.985)}
+  .nav-btn svg{transition:transform .18s cubic-bezier(.2,.7,.2,1)}
+  .nav-btn:hover svg,.nav-btn.active svg{transform:translateY(-1px)}
+  .nav-btn.active::before{animation:fadeIn .2s ease both}
+  .switch .track::after{transition:transform .16s cubic-bezier(.2,.7,.2,1)}
+
+  .modal-back:not([hidden]){animation:fadeIn .16s ease both}
+  .modal-back:not([hidden]) .modal{animation:popIn .24s cubic-bezier(.2,.7,.2,1) both}
+  .toast{transition:opacity .18s ease,transform .18s ease}
+  .swatch{transition:transform .12s ease,box-shadow .16s ease}
+
+  .tbl-row{transition:background-color .14s ease}
+  .tbl-row .flag{transition:transform .18s cubic-bezier(.2,.7,.2,1)}
+  .tbl-row:hover .flag{transform:scale(1.05)}
+  [data-state="on"] .pill .dot{animation:breathe 2.6s ease-in-out infinite}
+  [data-state="connecting"] .pulse{animation:breathe 1.4s ease-in-out infinite}
+  .tbl-body{scroll-behavior:smooth}
+
   @media (max-width:980px){
     .connect-top{grid-template-columns:1fr}
     .rules-grid{grid-template-columns:1fr}
@@ -449,6 +546,82 @@
   }
   @media (prefers-reduced-motion:reduce){ *{animation-duration:.001ms !important;transition-duration:.001ms !important} }
   html.no-anim *{animation:none !important;transition:none !important}
+
+  /* ---------- ASCII / terminal accents ---------- */
+  .ascii-term{
+    position:relative;font-family:var(--mono);font-size:11.5px;line-height:1.6;
+    color:var(--muted);white-space:pre;overflow:hidden;
+    padding:9px 12px;border-radius:6px;
+    background:color-mix(in srgb, var(--bg) 70%, transparent);
+    border:1px solid var(--line);
+    min-height:calc(3 * 1.6em + 18px);
+  }
+  .ascii-term::before{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(0deg, transparent 0 2px, rgba(255,255,255,.025) 2px 3px);
+  }
+  html[data-theme="light"] .ascii-term::before{background:repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,.03) 2px 3px)}
+  .at-line{overflow:hidden;text-overflow:ellipsis}
+  .at-line b{color:var(--text);font-weight:600}
+  .at-p{display:inline-block;width:1ch;color:var(--dim)}
+  .at-bar{color:var(--text);letter-spacing:.02em}
+  .at-pct{color:var(--text);font-variant-numeric:tabular-nums}
+  .at-dim{color:var(--dim)}
+  .at-ok{color:var(--ok);font-weight:700;text-shadow:0 0 8px color-mix(in srgb, var(--ok) 60%, transparent)}
+  .at-bad{color:var(--bad);font-weight:700}
+  .at-spark{color:var(--text)}
+  .at-busy .at-p{color:var(--warn)}
+  .at-busy .at-bar{text-shadow:0 0 6px color-mix(in srgb, var(--text) 35%, transparent)}
+  .at-err .at-p{color:var(--bad)}
+  .at-flash .at-bar{animation:atFlash .9s ease-out both}
+  .at-cur{display:inline-block;margin-left:2px;color:var(--text);animation:atBlink 1.05s steps(1) infinite}
+  @keyframes atBlink{50%{opacity:0}}
+  @keyframes atFlash{0%{color:var(--ok);text-shadow:0 0 14px var(--ok)}100%{color:var(--text);text-shadow:none}}
+  .ascii-term.glitch{animation:atGlitch .5s steps(2) both}
+  @keyframes atGlitch{
+    0%{transform:translate(0)}20%{transform:translate(-2px,1px);filter:hue-rotate(90deg)}
+    40%{transform:translate(2px,-1px)}60%{transform:translate(-1px,0);clip-path:inset(30% 0 20% 0)}
+    80%{transform:translate(1px,1px);clip-path:none}100%{transform:none;filter:none}
+  }
+  [data-state="connecting"] .ascii-term{border-color:color-mix(in srgb, var(--warn) 30%, var(--line))}
+  [data-state="on"] .ascii-term{border-color:color-mix(in srgb, var(--ok) 25%, var(--line))}
+
+  /* terminal accents (connect page & brand only — settings/rules untouched) */
+  #page-connect .page-head h1::before{content:"> ";font-family:var(--mono);color:var(--dim);font-weight:400}
+  #page-connect .page-head h1::after{content:"_";font-family:var(--mono);margin-left:3px;color:var(--muted);font-weight:400;animation:atBlink 1.05s steps(1) infinite}
+  #statusPill{font-family:var(--mono);letter-spacing:.02em}
+  #statusPill #statusText::before{content:"[ "}
+  #statusPill #statusText::after{content:" ]"}
+  .status-card .sc-name{font-family:var(--mono);letter-spacing:0}
+  .brand b{font-family:var(--mono);letter-spacing:.12em}
+  .backdrop .dots{display:none}
+  html.compact .ascii-term{display:none}
+
+  /* clean custom select matching original .field */
+  .cselect{position:relative;display:inline-block;width:100%}
+  .set-row .cselect{width:120px;flex:0 0 120px}
+  .cselect > .cselect-btn.field{
+    width:100%;flex:none;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:0 10px;text-align:left;cursor:pointer;user-select:none;
+  }
+  .cselect-btn .cs-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cselect-btn svg{width:11px;height:11px;flex:0 0 11px;stroke:var(--muted);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .14s ease}
+  .cselect.open .cselect-btn{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent)}
+  .cselect.open .cselect-btn svg{transform:rotate(180deg);stroke:var(--text)}
+  .cselect-menu{
+    position:fixed;z-index:350;padding:4px;border-radius:6px;
+    background:var(--panel-2);border:1px solid var(--line-2);
+    box-shadow:0 14px 32px -10px rgba(0,0,0,.85);
+    display:none;flex-direction:column;gap:1px;max-height:220px;overflow-y:auto;
+  }
+  .cselect-menu.open{display:flex;animation:fadeIn .12s ease both}
+  .cselect-opt{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    width:100%;height:28px;padding:0 9px;border-radius:4px;
+    font-size:12px;color:var(--muted);text-align:left;transition:background .1s,color .1s;
+  }
+  .cselect-opt:hover{background:var(--raise);color:var(--text)}
+  .cselect-opt.sel{color:var(--text);font-weight:550;background:color-mix(in srgb, var(--accent) 10%, transparent)}
 </style>
 </head>
 <body>
@@ -458,7 +631,7 @@
   <header class="topbar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <div class="mark" data-tauri-drag-region>
-        <svg viewBox="0 0 20 20"><path d="M3 5l4 5-4 5M9 5l4 5-4 5"/></svg>
+        <img src="logo.png" alt="">
       </div>
       <b data-tauri-drag-region>SideStep</b><small data-tauri-drag-region>vpn</small>
     </div>
@@ -475,10 +648,6 @@
         <button class="nav-btn active" data-page="connect">
           <svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M5.5 7a9 9 0 1 0 13 0"/></svg>
           <span>Связь</span>
-        </button>
-        <button class="nav-btn" data-page="servers">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6"/><rect x="3" y="14" width="18" height="6"/><path d="M7 7h.01M7 17h.01"/></svg>
-          <span>Серверы</span>
         </button>
         <button class="nav-btn" data-page="rules">
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M18 10l2 2-2 2"/></svg>
@@ -517,21 +686,21 @@
                 <div class="sc-sub" id="heroSub">Выбери сервер и нажми «Подключить»</div>
               </div>
             </div>
+            <div class="ascii-term" id="asciiTerm" aria-live="polite"></div>
             <div class="sc-actions">
               <button class="btn connect primary" id="connectBtn">Подключить</button>
               <button class="btn icon" id="pingBtn" title="Проверить пинг текущего сервера">
                 <svg viewBox="0 0 24 24"><path d="M12 20V4M6 10l6-6 6 6"/></svg>
               </button>
+              <button class="btn icon" id="aiBtn" title="Проверить Claude и Gemini через этот сервер" style="width:auto;padding:0 9px;font-size:11px;font-weight:600">ИИ</button>
               <span style="flex:1"></span>
               <span class="hint" id="quickPing" style="font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums"></span>
             </div>
-            <div class="wave-strip"><canvas id="heroWave"></canvas></div>
           </div>
 
           <div class="card net-card">
             <div class="net-row">
               <span class="k">Сервер</span>
-              <button class="btn sm ghost" data-goto="servers" style="height:24px;color:var(--muted)">Все →</button>
             </div>
             <div style="display:flex;align-items:center;gap:10px;min-width:0">
               <span class="flag big" id="scFlag"><i></i></span>
@@ -554,51 +723,23 @@
           </div>
         </div>
 
-        <div class="card">
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px">
+        <div class="card servers-card">
+          <div class="srv-bar">
             <h3 style="font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Серверы</h3>
-            <div style="display:flex;gap:6px">
+            <div class="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input class="field" id="srvSearch" placeholder="Поиск сервера…">
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn sm" id="pingAll">Пинг</button>
+              <button class="btn sm" id="sortPing" title="Сортировать серверы по пингу">Сортировка: пинг</button>
+              <button class="btn sm" id="aiFilter" title="Показать только серверы, где работают Claude и Gemini">ИИ</button>
+              <button class="btn sm" id="importSub" title="Импорт подписки">Импорт</button>
               <button class="btn sm" id="addServer">Добавить</button>
-              <button class="btn sm" id="autoPick">Авто-выбор</button>
             </div>
           </div>
           <div class="tbl-head"><span></span><span>Сервер</span><span>Протокол</span><span>Пинг</span><span></span><span></span></div>
           <div class="tbl-body" id="srvList"></div>
-        </div>
-      </section>
-
-      <!-- ================= SERVERS ================= -->
-      <section class="page" id="page-servers">
-        <div class="page-head">
-          <div>
-            <h1>Серверы</h1>
-            <p class="sub" id="srvSub">Серверы не добавлены</p>
-          </div>
-          <div style="display:flex;gap:8px">
-            <button class="btn" id="importSub">
-              <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
-              Импорт подписки
-            </button>
-            <button class="btn primary" id="addServer2">
-              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-              Добавить
-            </button>
-          </div>
-        </div>
-
-        <div class="toolbar">
-          <div class="search">
-            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-            <input class="field" id="srvSearch" placeholder="Поиск: страна, город, протокол">
-          </div>
-          <button class="btn" id="favOnly">Только избранное</button>
-          <span style="flex:1"></span>
-          <button class="btn" id="autoPick2">Авто-выбор</button>
-        </div>
-
-        <div class="card">
-          <div class="tbl-head"><span></span><span>Сервер</span><span>Протокол</span><span>Пинг</span><span></span><span></span></div>
-          <div class="tbl-body" id="srvListFull" style="max-height:calc(100vh - 250px)"></div>
         </div>
       </section>
 
@@ -611,22 +752,30 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <div class="seg" id="modeSeg">
-              <button class="on" data-mode="smart">Умный</button>
-              <button data-mode="apps">Приложения</button>
-              <button data-mode="global">Глобальный</button>
-              <button data-mode="direct">Прямой</button>
+              <button class="on" data-mode="rules">По правилам</button>
+              <button data-mode="direct">Напрямую</button>
             </div>
-            <span class="hintq" tabindex="0" data-tip="Умный — правила ниже, остальное через VPN. Приложения — через VPN идут только выбранные сайты и программы, остальное напрямую. Глобальный — весь трафик в VPN. Прямой — VPN подключён, но трафик идёт напрямую."></span>
+            <span class="hintq" tabindex="0" data-tip="«По правилам» — через VPN идут только добавленные сайты, профили и приложения, остальное напрямую. «Напрямую» — VPN подключён, но весь трафик идёт мимо него."></span>
           </div>
         </div>
 
         <div class="card pad">
-          <div class="mode-hint" id="modeHint">Сайты и приложения из списков идут по своим правилам, <b>остальное — через VPN</b>.</div>
+          <div class="mode-hint" id="modeHint">Через VPN идут <b>только добавленные сайты и приложения</b>, остальное — напрямую.</div>
           <div class="row-line" style="margin:12px -16px 4px"></div>
           <div class="toggle-row">
-            <div class="ic"><svg viewBox="0 0 24 24"><path d="M4 12h16M4 6h16M4 18h16"/></svg></div>
-            <div class="tx"><b>Обход российских сайтов <span class="hintq" tabindex="0" data-tip="Российские сайты и сервисы идут напрямую, мимо VPN — быстрее и не ломает банки и госуслуги."></span></b><span>Госуслуги, банки, маркетплейсы — напрямую</span></div>
-            <label class="switch"><input type="checkbox" id="ruleBypass" data-field="bypassRu"><span class="track"></span></label>
+            <div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg></div>
+            <div class="tx"><b>Popular AI <span class="hintq" tabindex="0" data-tip="Через VPN идут популярные зарубежные и китайские нейросети: ChatGPT, Claude, Gemini, Perplexity, DeepSeek и другие. Остальной трафик — мимо VPN."></span></b><span>Claude, Gemini, ChatGPT, Perplexity, DeepSeek</span></div>
+            <label class="switch"><input type="checkbox" data-profile="ai"><span class="track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="ic"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 4v16M16 4v16"/></svg></div>
+            <div class="tx"><b>Базовый набор <span class="hintq" tabindex="0" data-tip="Популярные сервисы, соцсети, мессенджеры и видеоплатформы: Google, YouTube, Discord, Telegram, TikTok, WhatsApp, Instagram, Meta, OpenAI, Twitch и другие."></span></b><span>Соцсети, видео, мессенджеры, 24 категории</span></div>
+            <label class="switch"><input type="checkbox" data-profile="base"><span class="track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="ic"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="2.5"/><circle cx="16" cy="9" r="2.5"/><path d="M3 20c0-3 2.5-5 5-5s5 2 5 5M11 20c0-3 2.5-5 5-5s5 2 5 5"/></svg></div>
+            <div class="tx"><b>Social Networks <span class="hintq" tabindex="0" data-tip="Популярные социальные сети и связанные сервисы: Discord, GitHub, Google, Meta (Facebook, Instagram), OpenAI, Spotify, Telegram, TikTok, VK, WhatsApp."></span></b><span>10 категорий соцсетей и сервисов</span></div>
+            <label class="switch"><input type="checkbox" data-profile="social"><span class="track"></span></label>
           </div>
           <div class="toggle-row">
             <div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></svg></div>
@@ -645,7 +794,7 @@
           </div>
 
           <div class="card pad">
-            <div class="card-title"><h3>Приложения <span class="hintq" tabindex="0" data-tip="Каждое приложение можно пустить через VPN или напрямую. В режиме «Приложения» через VPN идут только включённые программы."></span></h3><span class="hint">раздельное туннелирование</span></div>
+            <div class="card-title"><h3>Приложения <span class="hintq" tabindex="0" data-tip="Каждое приложение можно пустить через VPN или напрямую. В режиме «По правилам» через VPN идут только включённые программы."></span></h3><span class="hint">раздельное туннелирование</span></div>
             <div class="app-row" data-proc="chrome.exe" data-action="proxy">
               <div class="app-ic" style="background:#1f6feb">C</div>
               <div class="an"><b>Chrome</b><span>браузер</span></div>
@@ -680,7 +829,7 @@
             <h1>Настройки</h1>
             <p class="sub">Внешний вид, ядро и поведение клиента</p>
           </div>
-          <span class="pill" id="verPill">v0.1.0 · sing-box</span>
+          <span class="pill" id="verPill">v0.1.1 · sing-box</span>
         </div>
 
         <div class="settings-grid">
@@ -719,6 +868,16 @@
             </div>
 
             <div class="set-row">
+              <div class="sl"><b>Компактный режим <span class="hintq" tabindex="0" data-tip="Меньше размеры окна и отступы — удобно держать SideStep под рукой на небольшом экране."></span></b><span>Меньше окно и отступы</span></div>
+              <label class="switch"><input type="checkbox" id="setCompact" data-field="compact"><span class="track"></span></label>
+            </div>
+
+            <div class="set-row">
+              <div class="sl"><b>Прозрачность <span class="hintq" tabindex="0" data-tip="Окно становится полупрозрачным: сквозь него видно рабочий стол, текст и элементы остаются чёткими. Если мешает — выключи."></span></b><span>Полупрозрачное окно</span></div>
+              <label class="switch"><input type="checkbox" id="setGlass" data-field="glass"><span class="track"></span></label>
+            </div>
+
+            <div class="set-row">
               <div class="sl"><b>Анимации <span class="hintq" tabindex="0" data-tip="Фоновый поток данных и плавные переходы. Отключи для экономии батареи."></span></b><span>Фон и переходы</span></div>
               <label class="switch"><input type="checkbox" id="setAnim" data-field="animations"><span class="track"></span></label>
             </div>
@@ -726,12 +885,6 @@
 
           <div class="card pad">
             <div class="card-title"><h3>Ядро</h3><span class="hint">под капотом клиента</span></div>
-            <div class="set-row">
-              <div class="sl"><b>Движок <span class="hintq" tabindex="0" data-tip="sing-box — современное ядро: VLESS/Reality, Hysteria2, TUN и новые протоколы."></span></b><span>Что работает под капотом</span></div>
-              <select class="field" style="width:130px;flex-basis:130px" id="setEngine" disabled>
-                <option>sing-box</option>
-              </select>
-            </div>
             <div class="set-row">
               <div class="sl"><b>Локальный порт <span class="hintq" tabindex="0" data-tip="Порт для SOCKS5/HTTP на твоём компьютере. Нужен приложениям и для ручной настройки."></span></b><span>SOCKS5 / HTTP</span></div>
               <input class="field" id="setPort" value="20808" inputmode="numeric" style="width:92px;flex-basis:92px">
@@ -823,7 +976,7 @@
         <div class="card pad" style="margin-top:14px">
           <div class="about">
             <div class="mark">
-              <svg viewBox="0 0 20 20" style="width:16px;height:16px;stroke:var(--accent);fill:none;stroke-width:1.8"><path d="M3 5l4 5-4 5M9 5l4 5-4 5"/></svg>
+              <img src="logo.png" alt="">
             </div>
             <div>
               <b>SideStep VPN</b>
@@ -905,7 +1058,7 @@
   <div class="modal-back" id="updateModal" hidden>
     <div class="modal" role="dialog" aria-modal="true">
       <h3>Доступно обновление</h3>
-      <p class="m-sub">SideStep <b id="updVersion">v0.1.1</b> · сейчас <span id="updCurrent">v0.1.0</span></p>
+      <p class="m-sub">SideStep <b id="updVersion">v0.1.2</b> · сейчас <span id="updCurrent">v0.1.1</span></p>
       <div class="m-body">
         <div class="set-row" style="padding:0">
           <div class="sl"><b>Источник</b><span id="updSource">GitHub · sidestep</span></div>
@@ -937,6 +1090,8 @@
   <div class="toast" id="toast"><span class="td"></span><span id="toastText"></span></div>
 </div>
 
+<script src="ascii.js"></script>
+<script src="eye.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS = {
   accent: '#ffffff',
   port: 20808,
   dns: 'cloudflare',
-  mode: 'smart',
+  mode: 'rules',
   tun: false,
   systemProxy: true,
   killSwitch: false,
@@ -30,16 +30,16 @@ const DEFAULT_SETTINGS = {
   minimizeToTray: true,
   ipv6: true,
   adblock: true,
-  bypassRu: true,
+  bypassRu: false,
   animations: true,
+  compact: false,
+  glass: true,
   lastServer: null
 };
 
 const MODE_HINTS = {
-  smart:  'Сайты и приложения из списков идут по своим правилам, <b>остальное — через VPN</b>.',
-  apps:   'Через VPN идут <b>только выбранные сайты и приложения</b>, остальное — напрямую. Нужен системный прокси; программы, которые его игнорируют, настраиваются отдельно.',
-  global: 'Весь трафик идёт через VPN. Правила ниже <b>игнорируются</b>.',
-  direct: 'VPN подключён, но трафик идёт <b>напрямую</b>. Полезно для локальных сервисов.'
+  rules: 'Через VPN идут <b>только добавленные сайты и приложения</b>, остальное — напрямую. Выбирай профили и правила ниже.',
+  direct: 'Весь трафик идёт <b>напрямую</b>. VPN подключён, но правила не применяются.'
 };
 
 const TRUSTED_ACCENTS = new Set(['#ffffff', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6', '#141519']);
@@ -59,12 +59,14 @@ let S = {
 
 // Set by a GitHub release build: the updater plugin is configured in the app
 // and points at https://github.com/<owner>/sidestep/releases.
-const UPDATER_URL = 'https://github.com/OWNER/sidestep/releases/latest';
-const UPDATER_LABEL = 'GitHub · sidestep';
+const UPDATER_URL = 'https://github.com/s1de42/sidestep/releases/latest';
+const UPDATER_LABEL = 'GitHub · s1de42/sidestep';
 const UPDATES_ENABLED = UPDATER_URL.indexOf('OWNER') === -1;
 
 let selectedId = null;
 let onlyFav = false;
+let aiOnly = false;
+let sortByPing = true;
 let query = '';
 let lastState = 'off';
 let lastErrorShown = '';
@@ -389,7 +391,7 @@ function demoServerFromLink(link, i){
     ping: 20 + Math.floor(Math.random() * 90),
     load: 0,
     favorite: false,
-    c1: '', c2: ''
+    c1: '', c2: '', ai: ''
   };
 }
 
@@ -462,6 +464,19 @@ async function demoApi(cmd, a){
       if (r) r.enabled = !!a.enabled;
       return null;
     }
+    case 'open_traffic_window':
+      return null;
+    case 'set_compact_window':
+      return null;
+    case 'check_ai': {
+      await sleep(1400);
+      const s = a.id ? S.servers.find(x => x.id === a.id) : S.servers.find(x => x.id === S.settings.lastServer);
+      const chatgpt = Math.random() > 0.15;
+      const claude = Math.random() > 0.2;
+      const gemini = Math.random() > 0.1;
+      if (s) s.ai = (chatgpt || claude) && gemini ? 'AI+' : (chatgpt || claude) ? 'AI' : gemini ? 'Gemini' : '';
+      return { chatgpt, claude, gemini };
+    }
     case 'delete_rule':
       S.rules = S.rules.filter(r => r.id !== a.id);
       return null;
@@ -508,6 +523,7 @@ function applyTheme(pref, persist){
   if (persist){
     try { localStorage.setItem('sidestep.theme', themePref); } catch (_) {}
   }
+  if (window.EyeBG) EyeBG.invalidate();
 }
 // Accent colours come from persisted state/bridge output and are inserted into
 // a CSS custom property. Only a plain hex colour is allowed through.
@@ -521,6 +537,7 @@ function applyAccent(hex, persist){
   if (persist){
     try { localStorage.setItem('sidestep.accent', color); } catch (_) {}
   }
+  if (window.EyeBG) EyeBG.invalidate();
 }
 mqLight.addEventListener('change', () => { if (themePref === 'system') applyTheme('system', false); });
 
@@ -544,10 +561,11 @@ function applySettings(s){
 
   $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.settings.mode));
   const mh = $('#modeHint');
-  if (mh) mh.innerHTML = MODE_HINTS[S.settings.mode] || MODE_HINTS.smart;
+  if (mh) mh.innerHTML = MODE_HINTS[S.settings.mode] || MODE_HINTS.rules;
 
   document.documentElement.classList.toggle('no-anim', !S.settings.animations);
   if (S.settings.animations) startBg(); else stopBg();
+  document.documentElement.classList.toggle('compact', !!S.settings.compact);
 
   syncKillApps();
 
@@ -556,7 +574,7 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.0 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.1 · ' + coreLabel;
   const ac = $('#aboutCore');
   $('#aboutCore').textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
@@ -565,7 +583,7 @@ function applySettings(s){
 
 async function saveSettings(patch, opts){
   opts = opts || {};
-  if (patch.mode === 'apps' && !(('tun' in patch) ? patch.tun : S.settings.tun)){
+  if (patch.mode === 'rules' && !(('tun' in patch) ? patch.tun : S.settings.tun)){
     patch.systemProxy = true;
   }
   S.settings = { ...S.settings, ...patch };
@@ -585,9 +603,9 @@ $$('[data-field]').forEach(el => {
   el.addEventListener('change', () => {
     const key = el.dataset.field;
     const value = el.type === 'checkbox' ? el.checked : el.value;
-    if (key === 'systemProxy' && !value && S.settings.mode === 'apps'){
+    if (key === 'systemProxy' && !value && S.settings.mode === 'rules'){
       el.checked = true;
-      toast('В режиме «Приложения» системный прокси обязателен');
+      toast('В режиме «По правилам» системный прокси обязателен');
       return;
     }
     const patch = { [key]: value };
@@ -598,7 +616,7 @@ $$('[data-field]').forEach(el => {
       tun: 'Режим TUN', autostart: 'Автозапуск',
       minimizeToTray: 'Сворачивание в трей', autoConnect: 'Автоподключение',
       systemProxy: 'Системный прокси', ipv6: 'IPv6', adblock: 'Блокировка рекламы',
-      bypassRu: 'Обход РФ', animations: 'Анимации'
+      bypassRu: 'Обход РФ', animations: 'Анимации', compact: 'Компактный режим', glass: 'Прозрачность'
     };
     const name = labels[key] || key;
     const msg = value ? name + ': включено' : name + ': выключено';
@@ -663,7 +681,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.0 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.1 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -685,7 +703,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.0';
+  $('#updCurrent').textContent = 'v0.1.1';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -704,7 +722,7 @@ $('#updInstall').addEventListener('click', async () => {
 
 $$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
   const patch = { mode: b.dataset.mode };
-  if (b.dataset.mode === 'apps' && !S.settings.tun) patch.systemProxy = true;
+  if (b.dataset.mode === 'rules' && !S.settings.tun) patch.systemProxy = true;
   saveSettings(patch, { toast: 'Режим: ' + b.textContent.trim() }).then(() => {
     if (S.connection.state === 'on') toast('Правила применятся после переподключения');
   }).catch(() => {});
@@ -725,19 +743,30 @@ function renderConnection(conn){
   }
 
   app.dataset.state = st === 'error' ? 'off' : st;
+  if (window.EyeBG) EyeBG.setState(st);
 
   const pill = $('#statusPill');
   const txt = $('#statusText');
   pill.classList.remove('on', 'busy');
   const btn = $('#connectBtn');
 
+  const connSrv = S.servers.find(s => s.id === S.connection.serverId) || currentServer();
+  if (window.asciiTerm){
+    asciiTerm.render(st, {
+      title: connSrv ? serverTitle(connSrv) : '',
+      error: st === 'error' ? (S.connection.error || 'core stopped').split('\n')[0] : ''
+    });
+  }
+  const setHero = (t) => window.heroText ? heroText('#heroState', t, changed) : ($('#heroState').textContent = t);
+  if (window.heroText) heroText(txt, st === 'on' ? 'Защищено' : st === 'connecting' ? 'Подключение' : st === 'error' ? 'Ошибка' : 'Не подключено', changed);
+
   if (st === 'on'){
     pill.classList.add('on');
-    txt.textContent = 'Защищено';
+    if (!window.heroText) txt.textContent = 'Защищено';
     btn.textContent = 'Отключить';
     btn.classList.remove('primary');
     const srv = S.servers.find(s => s.id === S.connection.serverId) || currentServer();
-    $('#heroState').textContent = srv ? serverTitle(srv) : 'Защищено';
+    setHero(srv ? serverTitle(srv) : 'Защищено');
     $('#heroSub').textContent = srv
       ? 'Трафик шифруется · ' + protoShort(srv) + ' · IP скрыт'
       : 'Трафик шифруется, IP скрыт.';
@@ -748,11 +777,11 @@ function renderConnection(conn){
     }
   } else if (st === 'connecting'){
     pill.classList.add('busy');
-    txt.textContent = 'Подключение';
+    if (!window.heroText) txt.textContent = 'Подключение';
     btn.textContent = 'Отмена';
     btn.classList.remove('primary');
     const srv = S.servers.find(s => s.id === S.connection.serverId) || currentServer();
-    $('#heroState').textContent = 'Подключение…';
+    setHero('Подключение…');
     $('#heroSub').textContent = srv
       ? 'Устанавливаем туннель до ' + serverTitle(srv)
       : 'Устанавливаем защищённый туннель…';
@@ -762,10 +791,10 @@ function renderConnection(conn){
       lastErrorShown = '';
     }
   } else if (st === 'error'){
-    txt.textContent = 'Ошибка';
+    if (!window.heroText) txt.textContent = 'Ошибка';
     btn.textContent = 'Подключить';
     btn.classList.add('primary');
-    $('#heroState').textContent = 'Не удалось подключиться';
+    setHero('Не удалось подключиться');
     const first = (S.connection.error || 'Ядро остановилось').split('\n')[0];
     $('#heroSub').textContent = first;
     resetTraffic();
@@ -774,11 +803,11 @@ function renderConnection(conn){
       showLogs('Ошибка подключения');
     }
   } else {
-    txt.textContent = 'Не подключено';
+    if (!window.heroText) txt.textContent = 'Не подключено';
     btn.textContent = 'Подключить';
     btn.classList.add('primary');
     const srv = currentServer();
-    $('#heroState').textContent = srv ? 'Готово к подключению' : 'Нет сервера';
+    setHero(srv ? 'Готово к подключению' : 'Нет сервера');
     $('#heroSub').textContent = srv
       ? 'Выбран: ' + serverTitle(srv) + ' · ' + protoShort(srv)
       : 'Сначала добавь сервер — вставь ссылку или подписку';
@@ -819,6 +848,7 @@ function updateTraffic(conn){
   chartHistory.push(Math.max(0, speeds.down));
   chartHistory.shift();
   drawSpark();
+  if (window.asciiTerm) asciiTerm.traffic(speeds.down, chartHistory);
 }
 
 function drawSpark(){
@@ -880,6 +910,31 @@ function toggleConnection(){
 
 $('#connectBtn').addEventListener('click', toggleConnection);
 
+async function checkAI(){
+  const s = currentServer();
+  if (!s){ openModal('serverModal'); return; }
+  const btn = $('#aiBtn');
+  if (btn){ btn.disabled = true; btn.textContent = 'ИИ…'; }
+  const el = $('#quickPing');
+  if (el){ el.textContent = 'проверяем ИИ…'; el.style.color = 'var(--dim)'; }
+  try {
+    const r = await api('check_ai', { id: s.id });
+    const label = (r.chatgpt || r.claude) && r.gemini ? 'AI+' : (r.chatgpt || r.claude) ? 'AI' : r.gemini ? 'Gemini' : '';
+    s.ai = label;
+    renderServers();
+    updateHeroServer();
+    if (el){
+      el.textContent = label ? 'ИИ: ' + label : 'ИИ: нет доступа';
+      el.style.color = label ? 'var(--ok)' : 'var(--bad)';
+    }
+    toast(label ? 'Сервер работает с ИИ: ' + label : 'Claude и Gemini недоступны через этот сервер');  } catch (e){
+    toast('Не удалось проверить ИИ: ' + errText(e));
+  } finally {
+    if (btn){ btn.disabled = false; btn.textContent = 'ИИ'; }
+  }
+}
+$('#aiBtn').addEventListener('click', checkAI);
+
 $('#pingBtn').addEventListener('click', async (e) => {
   const s = currentServer();
   if (!s){ openModal('serverModal'); return; }
@@ -936,23 +991,10 @@ function sendTrafficState(){
 }
 
 async function openTraffic(){
-  if (DEMO){ window.open('traffic.html', 'sidestep-traffic', 'width=800,height=640'); return; }
+  if (DEMO){ window.open('traffic.html', 'sidestep-traffic', 'width=820,height=660'); return; }
   try {
-    const existing = await TAURI.webviewWindow.WebviewWindow.getByLabel('traffic');
-    if (existing){
-      await existing.show();
-      await existing.setFocus();
-      return;
-    }
-    new TAURI.webviewWindow.WebviewWindow('traffic', {
-      url: 'traffic.html',
-      title: 'SideStep · Трафик',
-      width: 820, height: 660, minWidth: 600, minHeight: 480,
-      decorations: false,
-      center: true,
-      backgroundColor: '#000000'
-    });
-    sendTrafficState();
+    await api('open_traffic_window');
+    setTimeout(sendTrafficState, 300);
   } catch (e){
     toast('Не удалось открыть окно трафика: ' + errText(e));
   }
@@ -962,14 +1004,31 @@ $('#openTraffic2').addEventListener('click', openTraffic);
 trafficChannel = new BroadcastChannel('sidestep-traffic');
 
 /* ---------------- servers ---------------- */
+const srvSearchEl = $('#srvSearch');
+if (srvSearchEl){
+  srvSearchEl.addEventListener('input', (e) => {
+    query = e.target.value || '';
+    renderServers();
+  });
+}
 function filteredServers(){
   const q = query.trim().toLowerCase();
-  return S.servers.filter(s => {
+  const items = S.servers.filter(s => {
     if (onlyFav && !s.favorite) return false;
+    if (aiOnly && !s.ai) return false;
     if (!q) return true;
     return [s.country, s.city, s.code, s.name, s.host, s.protocol, countryCode(s) || '']
       .join(' ').toLowerCase().includes(q);
   });
+  if (sortByPing){
+    items.sort((a, b) => {
+      if (a.ping == null && b.ping == null) return 0;
+      if (a.ping == null) return 1;
+      if (b.ping == null) return -1;
+      return a.ping - b.ping;
+    });
+  }
+  return items;
 }
 
 function rowHtml(s, cur){
@@ -979,7 +1038,7 @@ function rowHtml(s, cur){
   const name = cleanName(s.country || s.name) || s.host;
   return `<div class="tbl-row ${cur && s.id === cur.id ? 'sel' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0" title="Подключиться: ${esc(serverTitle(s))}">
     ${flagHtml(s)}
-    <span class="nm"><b>${esc(name)}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(cleanName(s.city && s.city !== s.protocol ? s.city : '')) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
+    <span class="nm"><b>${esc(name)}${s.ai ? ' <span class="ai-badge">' + esc(s.ai) + '</span>' : ''}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(cleanName(s.city && s.city !== s.protocol ? s.city : '')) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
     <span class="pr">${esc(protoShort(s))}</span>
     ${pv}
     <span class="st ${s.favorite ? 'on' : ''}" data-fav="${esc(s.id)}" title="${s.favorite ? 'Убрать из избранного' : 'В избранное'}">
@@ -1009,21 +1068,6 @@ function renderServers(){
       : items.map(s => rowHtml(s, cur)).join('');
   const list = $('#srvList');
   if (list) list.innerHTML = html;
-  const full = $('#srvListFull');
-  if (full) full.innerHTML = html;
-
-  const sub = $('#srvSub');
-  if (sub){
-    if (!S.servers.length) sub.textContent = 'Серверы не добавлены';
-    else {
-      const pings = S.servers.map(s => s.ping).filter(p => p != null);
-      const best = pings.length ? Math.min(...pings) + ' мс' : 'пинг не проверен';
-      const vless = S.servers.filter(s => s.protocol === 'VLESS').length;
-      const hy2 = S.servers.filter(s => s.protocol === 'Hysteria2').length;
-      sub.textContent = S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов')
-        + ' · ' + vless + ' VLESS · ' + hy2 + ' HY2 · лучший пинг ' + best;
-    }
-  }
 }
 
 function plural(n, one, few, many){
@@ -1049,7 +1093,9 @@ function updateHeroServer(){
     holder.replaceWith(tmp.firstElementChild);
   }
   $('#scName').textContent = cleanName(s.country || s.name) || s.host;
-  $('#scCity').textContent = protoShort(s) + (s.city && s.city !== s.protocol ? ' · ' + cleanName(s.city) : '');
+  $('#scCity').textContent = protoShort(s)
+    + (s.city && s.city !== s.protocol ? ' · ' + cleanName(s.city) : '')
+    + (s.ai ? ' · ИИ: ' + s.ai : '');
   const qp = $('#quickPing');
   qp.textContent = s.ping == null ? '' : 'пинг ' + s.ping + ' мс';
 }
@@ -1084,7 +1130,6 @@ function serverListClick(e){
 }
 
 $('#srvList').addEventListener('click', serverListClick);
-$('#srvListFull').addEventListener('click', serverListClick);
 
 async function toggleFav(id){
   const s = S.servers.find(x => x.id === id);
@@ -1113,14 +1158,6 @@ async function deleteServer(id){
   }
 }
 
-$('#srvSearch').addEventListener('input', (e) => { query = e.target.value; renderServers(); });
-
-$('#favOnly').addEventListener('click', (e) => {
-  onlyFav = !onlyFav;
-  e.currentTarget.classList.toggle('primary', onlyFav);
-  renderServers();
-});
-
 async function pingServer(id, silent){
   try {
     const ms = await api('ping_server', { id });
@@ -1135,19 +1172,33 @@ async function pingServer(id, silent){
   }
 }
 
-async function autoPick(){
-  if (!S.servers.length){ openModal('serverModal'); return; }
-  toast('Проверяем ' + S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов') + '…');
-  const results = await Promise.all(S.servers.map(async s => ({ id: s.id, ms: await pingServer(s.id, true) })));
-  const ok = results.filter(r => r.ms != null).sort((a, b) => a.ms - b.ms);
-  if (!ok.length){ toast('Ни один сервер не ответил'); return; }
-  const best = S.servers.find(s => s.id === ok[0].id);
-  selectServer(best.id, false, false);
-  toast('Лучший сервер: ' + serverTitle(best) + ' · ' + ok[0].ms + ' мс');
+async function pingAll(silent){
+  if (!S.servers.length) return;
+  if (!silent) toast('Проверяем ' + S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов') + '…');
+  // Small batches keep the tunnel and the UI responsive with hundreds of servers.
+  const batch = 8;
+  for (let i = 0; i < S.servers.length; i += batch){
+    const slice = S.servers.slice(i, i + batch);
+    await Promise.all(slice.map(s => pingServer(s.id, true)));
+    renderServers();
+  }
+  if (!silent) toast('Пинг обновлён для всех серверов');
 }
 
-$('#autoPick').addEventListener('click', autoPick);
-$('#autoPick2').addEventListener('click', autoPick);
+$('#sortPing').addEventListener('click', () => {
+  sortByPing = !sortByPing;
+  $('#sortPing').classList.toggle('primary', sortByPing);
+  $('#sortPing').textContent = sortByPing ? 'Сортировка: пинг' : 'Сортировка: порядок';
+  renderServers();
+});
+
+$('#pingAll').addEventListener('click', () => pingAll(false));
+
+$('#aiFilter').addEventListener('click', () => {
+  aiOnly = !aiOnly;
+  $('#aiFilter').classList.toggle('primary', aiOnly);
+  renderServers();
+});
 
 /* ---------------- modals ---------------- */
 function openModal(id){
@@ -1164,7 +1215,6 @@ $$('.modal-back').forEach(back => {
 });
 
 $('#addServer').addEventListener('click', () => openModal('serverModal'));
-$('#addServer2').addEventListener('click', () => openModal('serverModal'));
 $('#importSub').addEventListener('click', () => openModal('subModal'));
 
 $('#linkAdd').addEventListener('click', async () => {
@@ -1231,6 +1281,7 @@ $('#subAdd').addEventListener('click', async () => {
     renderServers();
     renderConnection(S.connection);
     toast('Импортировано: ' + list.length + ' ' + plural(list.length, 'сервер', 'сервера', 'серверов'));
+    if (list.length <= 100) setTimeout(() => pingAll(true), 600);
   } catch (e){
     toast('Не удалось импортировать: ' + errText(e));
   } finally {
@@ -1243,9 +1294,16 @@ $('#subAdd').addEventListener('click', async () => {
 function ruleKindLabel(kind){
   return {
     domain: 'domain', domain_suffix: 'domain_suffix', ip_cidr: 'ip_cidr',
-    process_name: 'process', rule_set: 'rule_set'
+    process_name: 'process', rule_set: 'rule_set', profile: 'профиль'
   }[kind] || kind;
 }
+
+const PROFILE_LABELS = {
+  ai: 'Popular AI',
+  base: 'Базовый набор',
+  social: 'Social Networks'
+};
+const PROFILE_IDS = { ai: 'profile-ai', base: 'profile-base', social: 'profile-social' };
 function ruleActionChip(action){
   if (action === 'direct') return '<span class="chip direct">Напрямую</span>';
   if (action === 'block') return '<span class="chip block">Блок</span>';
@@ -1258,18 +1316,27 @@ function renderRules(){
   if (!S.rules.length){
     list.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--dim);font-size:12px">Правил пока нет — добавь домен, IP или процесс</div>';
   } else {
-    list.innerHTML = S.rules.map(r => `
-      <div class="rule-row">
-        <div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/></svg></div>
-        <div class="dom">${esc(ruleKindLabel(r.kind))}:${esc(r.value)}${r.note ? '<em>' + esc(r.note) + '</em>' : ''}</div>
+    list.innerHTML = S.rules.map(r => {
+      const isProfile = r.kind === 'profile';
+      const title = isProfile
+        ? '<b>' + esc(PROFILE_LABELS[r.value] || r.value) + '</b> <em>' + (r.value === 'ai' ? 'нейросети' : r.value === 'base' ? 'соцсети, видео, мессенджеры' : '10 категорий') + '</em>'
+        : '<span class="mono">' + esc(ruleKindLabel(r.kind)) + ':' + esc(r.value) + '</span>' + (r.note ? '<em>' + esc(r.note) + '</em>' : '');
+      return `
+      <div class="rule-row ${isProfile ? 'profile' : ''}">
+        <div class="ic"><svg viewBox="0 0 24 24">${isProfile
+          ? '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>'
+          : '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>'}</svg></div>
+        <div class="dom">${title}</div>
         <label class="switch"><input type="checkbox" data-rule-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}><span class="track"></span></label>
-        ${ruleActionChip(r.action)}
-        <button class="del" data-rule-del="${esc(r.id)}" title="Удалить">
-          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-      </div>`).join('');
+        ${isProfile ? '<span class="chip proxy">Через VPN</span>' : ruleActionChip(r.action)}
+        ${isProfile
+          ? '<span style="width:22px"></span>'
+          : '<button class="del" data-rule-del="' + esc(r.id) + '" title="Удалить"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'}
+      </div>`;
+    }).join('');
   }
   syncAppToggles();
+  syncProfiles();
 }
 
 function syncAppToggles(){
@@ -1281,6 +1348,42 @@ function syncAppToggles(){
     cb.checked = !!(rule && rule.enabled);
   });
 }
+
+function syncProfiles(){
+  $$('[data-profile]').forEach(cb => {
+    const rule = S.rules.find(r => r.kind === 'profile' && r.value === cb.dataset.profile);
+    cb.checked = !!(rule && rule.enabled);
+  });
+}
+
+$$('[data-profile]').forEach(cb => {
+  cb.addEventListener('change', async () => {
+    const id = cb.dataset.profile;
+    const existing = S.rules.find(r => r.kind === 'profile' && r.value === id);
+    try {
+      if (cb.checked){
+        if (!existing){
+          const rule = await api('add_rule', { kind: 'profile', value: id, action: 'proxy' });
+          if (!S.rules.some(r => r.id === rule.id)) S.rules.push(rule);
+        } else if (!existing.enabled){
+          existing.enabled = true;
+          await api('set_rule_enabled', { id: existing.id, enabled: true });
+        }
+        toast('Профиль включён: ' + (PROFILE_LABELS[id] || id));
+      } else if (existing){
+        await api('delete_rule', { id: existing.id });
+        S.rules = S.rules.filter(r => r.id !== existing.id);
+        toast('Профиль выключен: ' + (PROFILE_LABELS[id] || id));
+      }
+      renderRules();
+      syncProfiles();
+      if (S.connection.state === 'on') toast('Правила применятся после переподключения');
+    } catch (e){
+      cb.checked = !cb.checked;
+      toast('Не удалось сохранить профиль');
+    }
+  });
+});
 
 $('#ruleList').addEventListener('change', async (e) => {
   const cb = e.target.closest('[data-rule-toggle]');
@@ -1297,6 +1400,8 @@ $('#ruleList').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-rule-del]');
   if (!del) return;
   const id = del.dataset.ruleDel;
+  const rule = S.rules.find(r => r.id === id);
+  if (rule && rule.kind === 'profile') return;
   try {
     await api('delete_rule', { id });
     S.rules = S.rules.filter(r => r.id !== id);
@@ -1529,203 +1634,43 @@ document.addEventListener('keydown', (e) => {
 document.querySelector('.content').addEventListener('scroll', hideTip, { passive: true });
 window.addEventListener('resize', hideTip);
 
-/* ---------------- background field ----------------
-   Layered dot-matrix horizon: drifting perspective grid, travelling data
-   streaks, radar rings, and a glowing sine wave that rides the field. */
-const bgCanvas = $('#bgCanvas');
-const bctx = bgCanvas.getContext('2d');
-let bgT = 0;
-let bgRAF = 0;
-
-function bgFit(){
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  bgCanvas.width = Math.max(1, Math.floor(innerWidth * dpr));
-  bgCanvas.height = Math.max(1, Math.floor(innerHeight * dpr));
-  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-
-function cssVar(name, fallback){
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-function waveY(x, t, phase){
-  return Math.sin(x * 0.008 + t * 0.012 + phase) * 16
-    + Math.sin(x * 0.019 - t * 0.026 + phase * 2.3) * 7
-    + Math.sin(x * 0.047 + t * 0.008) * 2.5;
-}
-
-function bgDraw(){
-  const w = innerWidth, h = innerHeight;
-  if (!w || !h) return;
-  bctx.clearRect(0, 0, w, h);
-  const dark = document.documentElement.dataset.theme !== 'light';
-  const ink = dark ? '255,255,255' : '10,10,14';
-  const accent = cssVar('--accent', '#ffffff');
-  const t = bgT;
-
-  // 1. perspective grid drifting toward the viewer
-  const horizon = h * 0.70;
-  const vx = w * 0.5;
-  bctx.lineWidth = 1;
-  const cols = 26;
-  for (let i = -cols; i <= cols; i++){
-    const xBottom = vx + i * (w / 15);
-    const xTop = vx + i * (w / 130);
-    const a = 0.05 * (1 - Math.abs(i) / cols) + 0.012;
-    bctx.strokeStyle = `rgba(${ink},${a})`;
-    bctx.beginPath();
-    bctx.moveTo(xTop, horizon);
-    bctx.lineTo(xBottom, h);
-    bctx.stroke();
-  }
-  const rows = 11;
-  for (let r = 1; r <= rows; r++){
-    const f = (r / rows) ** 2.2;
-    const y = horizon + f * (h - horizon);
-    const a = 0.03 + f * 0.05;
-    bctx.strokeStyle = `rgba(${ink},${a})`;
-    bctx.beginPath();
-    bctx.moveTo(0, y);
-    bctx.lineTo(w, y);
-    bctx.stroke();
-  }
-
-  // 2. radar rings in the upper-right corner
-  const cx = w * 0.80, cy = h * 0.16;
-  for (let r = 1; r <= 3; r++){
-    bctx.strokeStyle = `rgba(${ink},${0.05 - r * 0.01})`;
-    bctx.beginPath();
-    bctx.arc(cx, cy, r * 70, 0, Math.PI * 2);
-    bctx.stroke();
-  }
-
-  // 3. travelling streak particles
-  for (let i = 0; i < 46; i++){
-    const phase = ((t * 0.0016 + i * 0.217) % 1);
-    const x = phase * (w + 80) - 40;
-    const lane = (i * 37) % 97 / 97;
-    const y0 = h * 0.12 + lane * h * 0.55;
-    const y1 = horizon + (lane * lane) * (h - horizon);
-    const y = y0 + (y1 - y0) * Math.min(1, phase * 1.6);
-    const env = Math.exp(-((x - w * 0.5) ** 2) / (2 * (w * 0.22) ** 2));
-    bctx.strokeStyle = `rgba(${ink},${0.03 + env * 0.16})`;
-    bctx.lineWidth = 1;
-    bctx.beginPath();
-    bctx.moveTo(x, y);
-    bctx.lineTo(x - 22 - lane * 30, y);
-    bctx.stroke();
-    bctx.fillStyle = `rgba(${ink},${0.05 + env * 0.35})`;
-    bctx.fillRect(x, y - 0.5, 1.4, 1.4);
-  }
-
-  // 4. wave bundle riding the mid-screen
-  const midY = h * 0.42;
-  const layers = 5;
-  for (let l = 0; l < layers; l++){
-    const off = (l - (layers - 1) / 2) * 11;
-    const weight = 1 - Math.abs(l - (layers - 1) / 2) / (layers / 1.4);
-    bctx.beginPath();
-    for (let x = -20; x <= w + 20; x += 3){
-      const yy = midY + off + waveY(x, t, l * 0.6);
-      if (x === -20) bctx.moveTo(x, yy); else bctx.lineTo(x, yy);
-    }
-    const g = bctx.createLinearGradient(0, 0, w, 0);
-    const peak = 0.14 + weight * 0.46;
-    g.addColorStop(0, `rgba(${ink},0)`);
-    g.addColorStop(0.18, `rgba(${ink},${peak * 0.25})`);
-    g.addColorStop(0.5, `rgba(${ink},${peak})`);
-    g.addColorStop(0.82, `rgba(${ink},${peak * 0.25})`);
-    g.addColorStop(1, `rgba(${ink},0)`);
-    bctx.strokeStyle = g;
-    bctx.lineWidth = l === Math.floor(layers / 2) ? 1.8 : 1;
-    bctx.shadowBlur = l === Math.floor(layers / 2) ? 18 : 0;
-    bctx.shadowColor = `rgba(${ink},${dark ? 0.6 : 0.3})`;
-    bctx.stroke();
-  }
-  bctx.shadowBlur = 0;
-
-  // 5. glow nodes on the main wave
-  for (let i = 0; i < 6; i++){
-    const x = w * (0.12 + i * 0.15);
-    const env = Math.exp(-((x - w * 0.5) ** 2) / (2 * (w * 0.24) ** 2));
-    const yy = midY + waveY(x, t, 0);
-    const pulse = 0.6 + 0.4 * Math.sin(t * 0.04 + i * 1.7);
-    bctx.beginPath();
-    bctx.arc(x, yy, 1.6 + env * 1.6, 0, Math.PI * 2);
-    bctx.fillStyle = `rgba(${ink},${(0.08 + env * 0.5) * pulse})`;
-    bctx.fill();
-    bctx.beginPath();
-    bctx.arc(x, yy, 7 + env * 9, 0, Math.PI * 2);
-    bctx.fillStyle = `rgba(${ink},${env * 0.03 * pulse})`;
-    bctx.fill();
-  }
-
-  // 6. accent beacon: a thin vertical scanning line matching the accent colour
-  const scanX = ((t * 0.9) % (w + 240)) - 120;
-  const sg = bctx.createLinearGradient(scanX - 60, 0, scanX + 60, 0);
-  sg.addColorStop(0, 'rgba(0,0,0,0)');
-  sg.addColorStop(0.5, hexA(accent, 0.10));
-  sg.addColorStop(1, 'rgba(0,0,0,0)');
-  bctx.fillStyle = sg;
-  bctx.fillRect(scanX - 60, 0, 120, h);
-
-  bgT++;
-}
-
-function hexA(color, a){
-  const c = String(color).trim();
-  if (c.startsWith('#') && (c.length === 7 || c.length === 4)){
-    let hex = c.slice(1);
-    if (hex.length === 3) hex = hex.split('').map(x => x + x).join('');
-    const n = parseInt(hex, 16);
-    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-  }
-  return `rgba(255,255,255,${a})`;
-}
-
-function bgLoop(){
-  if (!bgRunning) return;
-  bgDraw();
-  bgRAF = requestAnimationFrame(bgLoop);
-}
-function startBg(){
-  if (bgRunning) return;
-  bgRunning = true;
-  bgRAF = requestAnimationFrame(bgLoop);
-}
-function stopBg(){
-  bgRunning = false;
-  if (bgRAF) cancelAnimationFrame(bgRAF);
-  bgRAF = 0;
-}
-window.addEventListener('resize', () => { bgFit(); if (!bgRunning) bgDraw(); });
+/* ---------------- background: ASCII eye (see eye.js) ---------------- */
+function bgFit(){ if (window.EyeBG) EyeBG.fit(); }
+function bgDraw(){ if (window.EyeBG) EyeBG.draw(); }
+function startBg(){ bgRunning = true; if (window.EyeBG) EyeBG.setAnimated(true); }
+function stopBg(){ bgRunning = false; if (window.EyeBG) EyeBG.setAnimated(false); }
 
 /* ---------------- cursor spotlight ----------------
    A soft light that follows the pointer over the dot field. It is pure CSS
    (two custom properties on the backdrop) so it never runs a canvas frame. */
 const spotlightEl = $('#spotlight');
-const backdropEl = document.querySelector('.backdrop');
+let spotX = window.innerWidth / 2, spotY = window.innerHeight * 0.42;
+let spotTX = spotX, spotTY = spotY;
+let spotVisible = false;
 
-function placeSpot(x, y){
-  if (!backdropEl || !spotlightEl) return;
-  backdropEl.style.setProperty('--mx', x + 'px');
-  backdropEl.style.setProperty('--my', y + 'px');
+// The glow trails the pointer with a soft ease so it never jumps.
+function spotLoop(){
+  spotX += (spotTX - spotX) * 0.12;
+  spotY += (spotTY - spotY) * 0.12;
+  if (spotlightEl) spotlightEl.style.transform = 'translate3d(' + spotX.toFixed(1) + 'px,' + spotY.toFixed(1) + 'px,0)';
+  requestAnimationFrame(spotLoop);
 }
 
 document.addEventListener('pointermove', (e) => {
-  if (!spotlightEl) return;
-  if (!spotlightEl.classList.contains('on')) spotlightEl.classList.add('on');
-  placeSpot(e.clientX, e.clientY);
+  spotTX = e.clientX;
+  spotTY = e.clientY;
+  if (spotlightEl && !spotVisible){ spotlightEl.classList.add('on'); spotVisible = true; }
 }, { passive: true });
 
 document.addEventListener('pointerleave', () => {
-  if (spotlightEl) spotlightEl.classList.remove('on');
+  if (spotlightEl){ spotlightEl.classList.remove('on'); spotVisible = false; }
 });
+spotLoop();
 
 /* ---------------- boot ---------------- */
 function normalizeState(){
   S.settings = { ...DEFAULT_SETTINGS, ...(S.settings || {}) };
+  if (S.settings.mode !== 'direct') S.settings.mode = 'rules';
   S.settings.killSwitchApps = Array.isArray(S.settings.killSwitchApps) ? S.settings.killSwitchApps : [];
   S.servers = Array.isArray(S.servers) ? S.servers : [];
   S.rules = Array.isArray(S.rules) ? S.rules : [];
@@ -1758,6 +1703,10 @@ async function boot(){
   resetTraffic();
 
   setInterval(poll, 1000);
+
+  if (S.servers.length && S.servers.length <= 50){
+    setTimeout(() => pingAll(true), 1400);
+  }
 
   if (S.settings.autoConnect && S.settings.lastServer && S.servers.some(s => s.id === S.settings.lastServer)){
     setTimeout(() => {

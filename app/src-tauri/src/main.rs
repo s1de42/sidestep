@@ -250,13 +250,21 @@ fn save_settings(
     if settings.tun && settings.system_proxy {
         settings.system_proxy = false;
     }
-    // The "apps only" mode needs the Windows system proxy to be on, otherwise
-    // nothing reaches sing-box at all.
-    if settings.mode == "apps" && !settings.tun {
-        settings.system_proxy = true;
+    if settings.mode != "direct" {
+        settings.mode = "rules".into();
     }
     let old = state.settings.lock().unwrap().clone();
     store::write_json(&state.paths.settings, &settings).map_err(|e| e.to_string())?;
+
+    if old.compact != settings.compact {
+        apply_compact_size(&app, settings.compact);
+    }
+
+    if old.glass != settings.glass {
+        if let Some(window) = app.get_webview_window("main") {
+            apply_glass(&window, settings.glass);
+        }
+    }
 
     if old.autostart != settings.autostart {
         if let Err(err) = sysproxy::set_autostart(settings.autostart) {
@@ -578,6 +586,98 @@ async fn ping_server(state: State<'_, AppState>, id: String) -> Result<u32, Stri
     }
 }
 
+/// Ask an AI provider's front page. `via_proxy` sends the request through the
+/// running sing-box mixed inbound instead of the plain internet.
+async fn ai_probe(domain: &str, via_proxy: Option<u16>) -> bool {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(3));
+    if let Some(port) = via_proxy {
+        if let Ok(proxy) = reqwest::Proxy::http(format!("http://127.0.0.1:{port}")) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    let Ok(client) = builder.build() else {
+        return false;
+    };
+    match client.get(format!("https://{domain}/")).send().await {
+        Ok(resp) => {
+            let code = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default().to_lowercase();
+            if body.contains("not available in your")
+                || body.contains("unsupported country")
+                || body.contains("not supported in your")
+                || body.contains("unavailable in your")
+                || body.contains("access denied")
+            {
+                return false;
+            }
+            // 403 is usually a geo/Cloudflare block; 401/404 still proves that
+            // the provider answered from this exit.
+            matches!(code, 200..=399 | 401 | 404)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Check whether a server reaches ChatGPT / Claude / Gemini.
+/// Opens the tunnel for the check when nothing is connected, then closes it.
+#[tauri::command]
+async fn check_ai(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let settings = state.settings.lock().unwrap().clone();
+    let active = state.conn.lock().unwrap().server_id.clone();
+    let target = id
+        .clone()
+        .or(active)
+        .or_else(|| settings.last_server.clone())
+        .or_else(|| state.servers.lock().unwrap().first().map(|s| s.id.clone()))
+        .ok_or_else(|| "Нет сервера для проверки".to_string())?;
+    let was_on = state.conn.lock().unwrap().state == "on";
+    let original = state.conn.lock().unwrap().server_id.clone();
+    if was_on && original.as_deref() != Some(target.as_str()) {
+        disconnect_impl(&app, &state);
+    }
+    if !(was_on && original.as_deref() == Some(target.as_str())) {
+        connect_impl(&app, &state, &target).await?;
+    }
+    let via = Some(settings.port);
+    let chatgpt = ai_probe("chatgpt.com", via).await;
+    let claude = ai_probe("claude.ai", via).await;
+    let gemini = ai_probe("gemini.google.com", via).await;
+    if !(was_on && original.as_deref() == Some(target.as_str())) {
+        disconnect_impl(&app, &state);
+    }
+    if was_on {
+        if let Some(original) = original {
+            if original != target {
+                let _ = connect_impl(&app, &state, &original).await;
+            }
+        }
+    }
+    {
+        let mut servers = state.servers.lock().unwrap();
+        if let Some(server) = servers.iter_mut().find(|s| s.id == target) {
+            let label = match (chatgpt || claude, gemini) {
+                (true, true) => "AI+",
+                (true, false) => "AI",
+                (false, true) => "Gemini",
+                _ => "",
+            };
+            server.ai = label.to_string();
+        }
+        let _ = store::write_json(&state.paths.servers, &*servers);
+    }
+    Ok(serde_json::json!({
+        "chatgpt": chatgpt,
+        "claude": claude,
+        "gemini": gemini
+    }))
+}
+
 #[tauri::command]
 fn set_rule_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<(), String> {
     let mut rules = state.rules.lock().unwrap();
@@ -615,6 +715,65 @@ fn delete_rule(state: State<'_, AppState>, id: String) -> Result<(), String> {
 #[tauri::command]
 fn get_logs(state: State<'_, AppState>, lines: Option<usize>) -> String {
     core::log_tail(&state.paths.log, lines.unwrap_or(60))
+}
+
+/// Make the whole window slightly see-through (Win32 layered window).
+/// Unlike DWM acrylic/Mica this keeps the WebView2 content fully painted.
+fn apply_glass(window: &tauri::WebviewWindow, enabled: bool) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA,
+            WS_EX_LAYERED,
+        };
+        let Ok(handle) = window.hwnd() else { return };
+        let hwnd = handle.0 as HWND;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if enabled {
+                let style = style | WS_EX_LAYERED as isize;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+                // ~91% opaque: desktop shows through the window, text stays crisp.
+                SetLayeredWindowAttributes(hwnd, 0, 232, LWA_ALPHA);
+            } else {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as isize));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, enabled);
+    }
+}
+
+/// Open (or focus) the separate traffic window.
+#[tauri::command]
+fn open_traffic_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("traffic")
+        .ok_or_else(|| "traffic window is not available".to_string())?;
+    eprintln!("[traffic] open_traffic_window -> show");
+    window.show().map_err(|e| e.to_string())?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+fn apply_compact_size(app: &tauri::AppHandle, compact: bool) {
+    if let Some(window) = app.get_webview_window("main") {
+        let size = if compact {
+            tauri::LogicalSize::new(836.0, 548.0)
+        } else {
+            tauri::LogicalSize::new(1180.0, 780.0)
+        };
+        let _ = window.set_size(tauri::Size::Logical(size));
+    }
+}
+
+#[tauri::command]
+fn set_compact_window(app: tauri::AppHandle, compact: bool) -> Result<(), String> {
+    apply_compact_size(&app, compact);
+    Ok(())
 }
 
 /// Check the configured update endpoint. Returns the new version when an
@@ -851,8 +1010,8 @@ fn main() {
             if settings.tun && settings.system_proxy {
                 settings.system_proxy = false;
             }
-            if settings.mode == "apps" && !settings.tun {
-                settings.system_proxy = true;
+            if settings.mode != "direct" {
+                settings.mode = "rules".into();
             }
             let _ = store::write_json(&paths.settings, &settings);
             let _ = sysproxy::clear_stale(settings.port);
@@ -881,6 +1040,35 @@ fn main() {
                 paths,
                 core_version,
             });
+            let compact = app
+                .state::<AppState>()
+                .settings
+                .lock()
+                .unwrap()
+                .compact;
+            apply_compact_size(app.handle(), compact);
+
+            let glass = app
+                .state::<AppState>()
+                .settings
+                .lock()
+                .unwrap()
+                .glass;
+            if let Some(window) = app.get_webview_window("main") {
+                apply_glass(&window, glass);
+            }
+            if let Some(window) = app.get_webview_window("traffic") {
+                // Closing the traffic window only hides it, so it can be
+                // reopened instantly without recreating the webview.
+                let handle = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        eprintln!("[traffic] close requested -> hide");
+                        api.prevent_close();
+                        let _ = handle.hide();
+                    }
+                });
+            }
 
             let menu = build_tray_menu(app.handle())?;
             let tray = tauri::tray::TrayIconBuilder::with_id("sidestep")
@@ -950,6 +1138,23 @@ fn main() {
                 .build(app)?;
             std::mem::forget(tray);
 
+            if std::env::args().any(|a| a == "--open-traffic") {
+                if let Err(err) = open_traffic_window(app.handle().clone()) {
+                    eprintln!("traffic window: {err}");
+                }
+                // The window is created hidden by the config; give the webview
+                // a moment to initialise before forcing it on screen.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    if let Some(window) = handle.get_webview_window("traffic") {
+                        let shown = window.show();
+                        let _ = window.set_focus();
+                        eprintln!("[traffic] delayed show: {shown:?}");
+                    }
+                });
+            }
+
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
@@ -959,6 +1164,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                eprintln!("[window] close requested: {}", window.label());
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
                 let to_tray = state.settings.lock().unwrap().minimize_to_tray;
@@ -987,7 +1193,10 @@ fn main() {
             delete_rule,
             get_logs,
             check_update,
-            install_update
+            install_update,
+            open_traffic_window,
+            set_compact_window,
+            check_ai
         ])
         .build(tauri::generate_context!())
         .expect("error while building SideStep")

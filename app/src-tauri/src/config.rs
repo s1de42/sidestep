@@ -46,6 +46,19 @@ fn ensure_set(tag: &str, sets: &mut Vec<Value>, rules_dir: &str) {
     }
 }
 
+/// Domains that always go into the tunnel while a rules profile is on:
+/// popular AI services (both Chinese and the rest of the world).
+pub const AI_SET_CHN: &str = "geosite-category-ai-cn";
+pub const AI_SET_WORLD: &str = "geosite-category-ai-!cn";
+
+fn clean_domain(raw: &str) -> String {
+    let s = raw.trim().to_lowercase();
+    let s = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(&s);
+    let s = s.split('/').next().unwrap_or(s);
+    let s = s.trim_start_matches("*.").trim_start_matches('.');
+    s.trim().to_string()
+}
+
 pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimePaths) -> Value {
     let mut outbounds = vec![server.outbound.clone()];
     outbounds[0]["tag"] = json!("proxy");
@@ -73,36 +86,36 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
     let mut rule_sets: Vec<Value> = Vec::new();
     let mut route_rules: Vec<Value> = Vec::new();
 
+    // Sniff TLS/HTTP/QUIC metadata so domain/rule_set rules work in TUN and mixed-in modes.
+    route_rules.push(json!({ "action": "sniff" }));
+
     if !settings.ipv6 {
         route_rules.push(json!({ "ip_version": 6, "outbound": "block" }));
     }
 
-    if settings.adblock {
-        ensure_set("geosite-category-ads-all", &mut rule_sets, rt.rules);
-        route_rules.push(json!({
-            "rule_set": ["geosite-category-ads-all"],
-            "outbound": "block"
-        }));
-    }
+    let by_rules = settings.mode == "rules" || settings.mode == "smart";
 
-    if settings.mode != "global" && settings.mode != "apps" && settings.bypass_ru {
-        ensure_set("geosite-category-ru", &mut rule_sets, rt.rules);
-        ensure_set("geoip-ru", &mut rule_sets, rt.rules);
-        route_rules.push(json!({ "rule_set": ["geosite-category-ru"], "outbound": "direct" }));
-        route_rules.push(json!({ "rule_set": ["geoip-ru"], "outbound": "direct" }));
-    }
-
-    if settings.mode == "smart" || settings.mode == "apps" {
-        for rule in rules.iter().filter(|r| r.enabled) {
+    // Explicit user rules come first so custom direct/proxy/block rules always win over built-in sets.
+    if by_rules {
+        for rule in rules.iter().filter(|r| r.enabled && r.kind != "profile") {
             let mut obj = json!({ "outbound": rule.action });
             match rule.kind.as_str() {
-                "domain" => obj["domain"] = json!([rule.value]),
-                "domain_suffix" => obj["domain_suffix"] = json!([rule.value]),
-                "ip_cidr" => obj["ip_cidr"] = json!([rule.value]),
-                "process_name" => obj["process_name"] = json!([rule.value]),
+                "domain" => {
+                    let v = clean_domain(&rule.value);
+                    if v.is_empty() { continue; }
+                    obj["domain"] = json!([v]);
+                }
+                "domain_suffix" => {
+                    let v = clean_domain(&rule.value);
+                    if v.is_empty() { continue; }
+                    obj["domain_suffix"] = json!([v]);
+                }
+                "ip_cidr" => obj["ip_cidr"] = json!([rule.value.trim()]),
+                "process_name" => obj["process_name"] = json!([rule.value.trim()]),
                 "rule_set" => {
-                    ensure_set(&rule.value, &mut rule_sets, rt.rules);
-                    obj["rule_set"] = json!([rule.value]);
+                    let value = rule.value.trim().trim_start_matches("geosite:").trim_start_matches("geoip:");
+                    ensure_set(value, &mut rule_sets, rt.rules);
+                    obj["rule_set"] = json!([value]);
                 }
                 _ => continue,
             }
@@ -110,11 +123,79 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
         }
     }
 
-    let final_out = if settings.mode == "direct" || settings.mode == "apps" {
-        "direct"
-    } else {
-        "proxy"
-    };
+    if by_rules && settings.adblock {
+        ensure_set("geosite-category-ads-all", &mut rule_sets, rt.rules);
+        route_rules.push(json!({
+            "rule_set": ["geosite-category-ads-all"],
+            "outbound": "block"
+        }));
+    }
+
+    if by_rules && settings.bypass_ru {
+        ensure_set("geosite-category-ru", &mut rule_sets, rt.rules);
+        ensure_set("geoip-ru", &mut rule_sets, rt.rules);
+        route_rules.push(json!({ "rule_set": ["geosite-category-ru"], "outbound": "direct" }));
+        route_rules.push(json!({ "rule_set": ["geoip-ru"], "outbound": "direct" }));
+    }
+
+    // Named rule profiles (Popular AI / Base set / Social networks).
+    if by_rules {
+        for profile in rules.iter().filter(|r| r.enabled && r.kind == "profile") {
+            match profile.value.as_str() {
+                "ai" => {
+                    ensure_set(AI_SET_WORLD, &mut rule_sets, rt.rules);
+                    ensure_set(AI_SET_CHN, &mut rule_sets, rt.rules);
+                    let mut ai = json!({ "outbound": "proxy" });
+                    ai["domain_keyword"] = json!([
+                        "chatgpt", "openai", "claude", "anthropic", "gemini", "bard",
+                        "perplexity", "copilot", "mistral", "deepseek", "groq",
+                        "huggingface", "midjourney", "suno", "poe.com", "kimi", "qwen"
+                    ]);
+                    route_rules.push(ai);
+                    route_rules.push(json!({
+                        "rule_set": [AI_SET_WORLD, AI_SET_CHN],
+                        "outbound": "proxy"
+                    }));
+                }
+                "base" => {
+                    for tag in ["cloudflare", "discord", "meta", "openai", "telegram", "tiktok", "whatsapp", "youtube"] {
+                        ensure_set(&format!("geosite-{tag}"), &mut rule_sets, rt.rules);
+                    }
+                    let mut domains = json!({ "outbound": "proxy" });
+                    domains["domain"] = json!([
+                        "1e100.net", "bcvcdn.com", "cdninstagram.com", "chatgpt.com",
+                        "discord.com", "discord.gg", "discordapp.com", "discordapp.net",
+                        "fbcdn.net", "googlevideo.com", "instagram.com", "tiktok.tv",
+                        "twitch.tv", "whatsapp.com", "youtube.com", "yting.com"
+                    ]);
+                    route_rules.push(domains);
+                    route_rules.push(json!({
+                        "rule_set": [
+                            "geosite-cloudflare", "geosite-discord", "geosite-meta", "geosite-openai",
+                            "geosite-telegram", "geosite-tiktok", "geosite-whatsapp", "geosite-youtube"
+                        ],
+                        "outbound": "proxy"
+                    }));
+                }
+                "social" => {
+                    for tag in ["discord", "github", "google", "meta", "openai", "spotify", "telegram", "tiktok", "vk", "whatsapp"] {
+                        ensure_set(&format!("geosite-{tag}"), &mut rule_sets, rt.rules);
+                    }
+                    route_rules.push(json!({
+                        "rule_set": [
+                            "geosite-discord", "geosite-github", "geosite-google", "geosite-meta",
+                            "geosite-openai", "geosite-spotify", "geosite-telegram", "geosite-tiktok",
+                            "geosite-vk", "geosite-whatsapp"
+                        ],
+                        "outbound": "proxy"
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let final_out = "direct";
 
     let dns = if settings.dns == "system" {
         json!({ "servers": [{ "type": "local", "tag": "dns-local" }] })
@@ -139,6 +220,7 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
             "rules": route_rules,
             "rule_set": rule_sets,
             "final": final_out,
+            "find_process": true,
             "auto_detect_interface": true
         },
         "experimental": {
