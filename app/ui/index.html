@@ -464,7 +464,7 @@
   html.compact .net-row .v{font-size:13px}
   html.compact .spark{height:24px}
   html.compact .tbl-head,html.compact .tbl-row{height:29px}
-  html.compact .tbl-body{max-height:170px!important}
+  @media (max-height:660px){html.compact .tbl-body{max-height:170px!important}}
   html.compact .tbl-row .nm b{font-size:11.5px}
   html.compact .tbl-row .nm em{font-size:9.5px}
   html.compact .btn{height:24px;font-size:11px;padding:0 9px}
@@ -829,7 +829,7 @@
             <h1>Настройки</h1>
             <p class="sub">Внешний вид, ядро и поведение клиента</p>
           </div>
-          <span class="pill" id="verPill">v0.1.1 · sing-box</span>
+          <span class="pill" id="verPill">v0.1.2 · sing-box</span>
         </div>
 
         <div class="settings-grid">
@@ -1058,7 +1058,7 @@
   <div class="modal-back" id="updateModal" hidden>
     <div class="modal" role="dialog" aria-modal="true">
       <h3>Доступно обновление</h3>
-      <p class="m-sub">SideStep <b id="updVersion">v0.1.2</b> · сейчас <span id="updCurrent">v0.1.1</span></p>
+      <p class="m-sub">SideStep <b id="updVersion">v0.1.3</b> · сейчас <span id="updCurrent">v0.1.2</span></p>
       <div class="m-body">
         <div class="set-row" style="padding:0">
           <div class="sl"><b>Источник</b><span id="updSource">GitHub · sidestep</span></div>
