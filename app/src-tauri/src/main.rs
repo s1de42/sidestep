@@ -308,15 +308,18 @@ async fn import_subscription(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<Vec<Server>, String> {
-    let link_list = sub::fetch(&url).await.map_err(|e| format!("{e:#}"))?;
+    let sub_url = url.trim().to_string();
+    let link_list = sub::fetch(&sub_url).await.map_err(|e| format!("{e:#}"))?;
     let mut added: Vec<Server> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     {
         let mut servers = state.servers.lock().unwrap();
         for link in &link_list {
             match links::parse_link(link) {
-                Ok(server) => {
-                    if let Some(existing) = servers.iter().find(|s| s.link == server.link) {
+                Ok(mut server) => {
+                    server.sub_url = sub_url.clone();
+                    if let Some(existing) = servers.iter_mut().find(|s| s.link == server.link) {
+                        existing.sub_url = sub_url.clone();
                         added.push(existing.clone());
                     } else {
                         servers.push(server.clone());
@@ -328,12 +331,74 @@ async fn import_subscription(
         }
         store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
     }
+    if !added.is_empty() && !sub_url.is_empty() {
+        let mut settings = state.settings.lock().unwrap();
+        if !settings.subscriptions.iter().any(|u| u == &sub_url) {
+            settings.subscriptions.push(sub_url);
+            let _ = store::write_json(&state.paths.settings, &*settings);
+        }
+    }
     rebuild_tray(&app);
     if added.is_empty() {
         let detail = errors.first().cloned().unwrap_or_else(|| "нет серверов".into());
         return Err(format!("Не удалось импортировать: {detail}"));
     }
     Ok(added)
+}
+
+#[tauri::command]
+async fn update_subscriptions(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Server>, String> {
+    let urls = state.settings.lock().unwrap().subscriptions.clone();
+    if urls.is_empty() {
+        return Err("Нет сохранённых подписок — сначала импортируй ссылку".into());
+    }
+    let mut fetched: Vec<(String, Vec<Server>)> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for url in &urls {
+        match sub::fetch(url).await {
+            Ok(list) => {
+                let mut parsed = Vec::new();
+                for link in &list {
+                    if let Ok(mut s) = links::parse_link(link) {
+                        s.sub_url = url.clone();
+                        parsed.push(s);
+                    }
+                }
+                if !parsed.is_empty() {
+                    fetched.push((url.clone(), parsed));
+                }
+            }
+            Err(err) => errors.push(format!("{err:#}")),
+        }
+    }
+    if fetched.is_empty() {
+        let detail = errors.first().cloned().unwrap_or_else(|| "не удалось загрузить".into());
+        return Err(format!("Ошибка обновления подписки: {detail}"));
+    }
+    let all = {
+        let mut servers = state.servers.lock().unwrap();
+        for (url, fresh) in fetched {
+            let mut updated_group: Vec<Server> = Vec::with_capacity(fresh.len());
+            for mut srv in fresh {
+                if let Some(old) = servers.iter().find(|o| o.link == srv.link) {
+                    srv.id = old.id.clone();
+                    srv.favorite = old.favorite;
+                    srv.ping = old.ping;
+                    srv.ai = old.ai.clone();
+                }
+                updated_group.push(srv);
+            }
+            servers.retain(|s| s.sub_url != url);
+            servers.extend(updated_group);
+        }
+        store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
+        servers.clone()
+    };
+    rebuild_tray(&app);
+    Ok(all)
 }
 
 #[tauri::command]
@@ -1190,6 +1255,7 @@ fn main() {
             save_settings,
             add_server,
             import_subscription,
+            update_subscriptions,
             delete_server,
             toggle_favorite,
             connect,

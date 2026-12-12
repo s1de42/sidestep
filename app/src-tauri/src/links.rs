@@ -90,6 +90,7 @@ fn build_server(
         c1,
         c2,
         ai: String::new(),
+        sub_url: String::new(),
     }
 }
 

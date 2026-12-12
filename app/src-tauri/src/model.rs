@@ -27,6 +27,8 @@ pub struct Server {
     pub c2: String,
     #[serde(default)]
     pub ai: String,
+    #[serde(default)]
+    pub sub_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub struct Settings {
     pub compact: bool,
     pub glass: bool,
     pub last_server: Option<String>,
+    #[serde(default)]
+    pub subscriptions: Vec<String>,
 }
 
 impl Default for Settings {
@@ -79,6 +83,7 @@ impl Default for Settings {
             compact: false,
             glass: true,
             last_server: None,
+            subscriptions: Vec::new(),
         }
     }
 }
