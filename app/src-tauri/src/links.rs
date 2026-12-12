@@ -411,7 +411,8 @@ fn tls_settings(q: &HashMap<String, String>, host: &str, reality: bool) -> Value
     let insecure = q
         .get("allowInsecure")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || q.get("pcs").map(|v| !v.trim().is_empty()).unwrap_or(false);
     if insecure {
         tls["insecure"] = json!(true);
     }
@@ -463,6 +464,7 @@ fn parse_vless(link: &str) -> Result<Server> {
         "server": host.clone(),
         "server_port": port,
         "uuid": uuid,
+        "packet_encoding": "xudp",
     });
     if let Some(flow) = q.get("flow").filter(|f| !f.is_empty()) {
         ob["flow"] = json!(flow);

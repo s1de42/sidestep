@@ -66,7 +66,7 @@ impl Default for Settings {
             accent: "#7c6cff".into(),
             accent2: "#2fd6ff".into(),
             port: 20808,
-            dns: "cloudflare".into(),
+            dns: "system".into(),
             mode: "rules".into(),
             tun: false,
             system_proxy: true,

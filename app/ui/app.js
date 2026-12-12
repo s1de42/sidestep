@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   theme: 'black',
   accent: '#ffffff',
   port: 20808,
-  dns: 'cloudflare',
+  dns: 'system',
   mode: 'rules',
   tun: false,
   systemProxy: true,
@@ -34,7 +34,8 @@ const DEFAULT_SETTINGS = {
   animations: true,
   compact: false,
   glass: true,
-  lastServer: null
+  lastServer: null,
+  subscriptions: []
 };
 
 const MODE_HINTS = {
@@ -574,7 +575,7 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.4 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.5 · ' + coreLabel;
   const ac = $('#aboutCore');
   $('#aboutCore').textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
@@ -620,7 +621,20 @@ $$('[data-field]').forEach(el => {
     };
     const name = labels[key] || key;
     const msg = value ? name + ': включено' : name + ': выключено';
-    saveSettings(patch, { toast: msg }).then(() => {
+    saveSettings(patch, { toast: msg }).then(async () => {
+      if (key === 'tun' && value){
+        try {
+          const restarting = await api('relaunch_as_admin');
+          if (restarting){
+            toast('Перезапуск с правами администратора…');
+            return;
+          }
+        } catch (err){
+          await saveSettings({ tun: false, systemProxy: true }).catch(() => {});
+          toast(errText(err));
+          return;
+        }
+      }
       if ((key === 'tun' || key === 'systemProxy' || key === 'killSwitch') && S.connection.state === 'on'){
         toast('Изменение применится после переподключения');
       }
@@ -681,7 +695,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.4 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.5 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -703,7 +717,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.4';
+  $('#updCurrent').textContent = 'v0.1.5';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -1272,6 +1286,8 @@ $('#subAdd').addEventListener('click', async () => {
     const list = await api('import_subscription', { url });
     const known = new Set(S.servers.map(s => s.id));
     for (const s of list) if (!known.has(s.id)) S.servers.push(s);
+    if (!Array.isArray(S.settings.subscriptions)) S.settings.subscriptions = [];
+    if (list.length && !S.settings.subscriptions.includes(url)) S.settings.subscriptions.push(url);
     input.value = '';
     closeModal('subModal');
     if (list.length && !S.settings.lastServer){

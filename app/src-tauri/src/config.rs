@@ -60,9 +60,15 @@ fn clean_domain(raw: &str) -> String {
 }
 
 pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimePaths) -> Value {
+    let domain_strategy = if settings.ipv6 { "prefer_ipv4" } else { "ipv4_only" };
     let mut outbounds = vec![server.outbound.clone()];
     outbounds[0]["tag"] = json!("proxy");
-    outbounds.push(json!({ "type": "direct", "tag": "direct" }));
+    outbounds[0]["domain_resolver"] = json!({ "server": "dns-local", "strategy": domain_strategy });
+    outbounds.push(json!({
+        "type": "direct",
+        "tag": "direct",
+        "domain_resolver": { "server": "dns-local", "strategy": domain_strategy }
+    }));
     outbounds.push(json!({ "type": "block", "tag": "block" }));
 
     let mut inbounds = vec![json!({
@@ -221,7 +227,8 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
             "rule_set": rule_sets,
             "final": final_out,
             "find_process": true,
-            "auto_detect_interface": true
+            "default_domain_resolver": "dns-local",
+            "auto_detect_interface": settings.tun
         },
         "experimental": {
             "cache_file": { "enabled": true, "path": rt.cache },

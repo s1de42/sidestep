@@ -11,15 +11,26 @@ pub fn is_url(text: &str) -> bool {
 /// Fetch a subscription page and extract proxy links from it.
 /// The page may be plain text (one link per line) or Base64-encoded.
 pub async fn fetch(text: &str) -> Result<Vec<String>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+    let url = text.trim();
+    let resp = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
         .user_agent("SideStep/0.1")
-        .build()?;
-    let resp = client
-        .get(text.trim())
+        .build()?
+        .get(url)
         .send()
         .await
-        .with_context(|| format!("не удалось загрузить {}", text.trim()))?;
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(20))
+            .user_agent("SideStep/0.1")
+            .build()?
+            .get(url)
+            .send()
+            .await
+            .with_context(|| format!("не удалось загрузить {url}"))?,
+    };
     let status = resp.status();
     if !status.is_success() {
         return Err(anyhow!("сервер ответил {status}"));

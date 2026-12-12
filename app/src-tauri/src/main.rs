@@ -254,6 +254,9 @@ fn save_settings(
         settings.mode = "rules".into();
     }
     let old = state.settings.lock().unwrap().clone();
+    if settings.subscriptions.is_empty() && !old.subscriptions.is_empty() {
+        settings.subscriptions = old.subscriptions.clone();
+    }
     store::write_json(&state.paths.settings, &settings).map_err(|e| e.to_string())?;
 
     if old.compact != settings.compact {
@@ -351,7 +354,21 @@ async fn update_subscriptions(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<Server>, String> {
-    let urls = state.settings.lock().unwrap().subscriptions.clone();
+    let mut urls = state.settings.lock().unwrap().subscriptions.clone();
+    if urls.is_empty() {
+        let servers = state.servers.lock().unwrap();
+        for s in servers.iter() {
+            if !s.sub_url.is_empty() && !urls.iter().any(|u| u == &s.sub_url) {
+                urls.push(s.sub_url.clone());
+            }
+        }
+        drop(servers);
+        if !urls.is_empty() {
+            let mut settings = state.settings.lock().unwrap();
+            settings.subscriptions = urls.clone();
+            let _ = store::write_json(&state.paths.settings, &*settings);
+        }
+    }
     if urls.is_empty() {
         return Err("Нет сохранённых подписок — сначала импортируй ссылку".into());
     }
@@ -977,8 +994,98 @@ fn selftest() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn is_elevated() -> bool {
+    use std::ffi::c_void;
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+        fn OpenProcessToken(proc: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    unsafe {
+        let mut token: *mut c_void = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), 0x0008, &mut token) == 0 {
+            return false;
+        }
+        let mut elev: u32 = 0;
+        let mut ret: u32 = 0;
+        let ok = GetTokenInformation(token, 20, &mut elev as *mut u32 as *mut c_void, 4, &mut ret);
+        CloseHandle(token);
+        ok != 0 && elev != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn is_elevated() -> bool {
+    true
+}
+
+#[tauri::command]
+fn relaunch_as_admin(state: State<'_, AppState>) -> Result<bool, String> {
+    if is_elevated() {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut c_void,
+                op: *const u16,
+                file: *const u16,
+                params: *const u16,
+                dir: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let to_wide = |s: &std::ffi::OsStr| -> Vec<u16> {
+            s.encode_wide().chain(std::iter::once(0)).collect()
+        };
+        let op = to_wide(std::ffi::OsStr::new("runas"));
+        let file = to_wide(exe.as_os_str());
+        let params = to_wide(std::ffi::OsStr::new("--wait-restart"));
+        stop_process(&state);
+        disable_proxy(&state);
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                params.as_ptr(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if rc <= 32 {
+            return Err("Для режима TUN нужны права администратора".into());
+        }
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            std::process::exit(0);
+        });
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Ok(false)
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--wait-restart") {
+        std::thread::sleep(std::time::Duration::from_millis(850));
+    }
     if args.iter().any(|a| a == "--fetch-sub") {
         let url = args.get(2).cloned().unwrap_or_default();
         match tauri::async_runtime::block_on(sub::fetch(&url)) {
@@ -1270,7 +1377,8 @@ fn main() {
             install_update,
             open_traffic_window,
             set_compact_window,
-            check_ai
+            check_ai,
+            relaunch_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("error while building SideStep")
