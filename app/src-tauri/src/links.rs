@@ -473,7 +473,11 @@ fn parse_vless(link: &str) -> Result<Server> {
         ob["transport"] = t;
     }
     if security == "tls" || security == "reality" {
-        ob["tls"] = tls_settings(&q, &host, security == "reality");
+        let mut tls = tls_settings(&q, &host, security == "reality");
+        if net == "grpc" && tls.get("alpn").is_none() {
+            tls["alpn"] = json!(["h2"]);
+        }
+        ob["tls"] = tls;
     }
     Ok(build_server(&name, &host, port, "VLESS", link, ob))
 }

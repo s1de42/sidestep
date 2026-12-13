@@ -61,7 +61,10 @@ fn clean_domain(raw: &str) -> String {
 
 pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimePaths) -> Value {
     let domain_strategy = if settings.ipv6 { "prefer_ipv4" } else { "ipv4_only" };
-    let mut outbounds = vec![server.outbound.clone()];
+    let fresh_ob = crate::links::parse_link(&server.link)
+        .map(|s| s.outbound)
+        .unwrap_or_else(|_| server.outbound.clone());
+    let mut outbounds = vec![fresh_ob];
     outbounds[0]["tag"] = json!("proxy");
     outbounds[0]["domain_resolver"] = json!({ "server": "dns-local", "strategy": domain_strategy });
     outbounds.push(json!({
@@ -85,7 +88,7 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
             "mtu": 9000,
             "auto_route": true,
             "strict_route": true,
-            "stack": "mixed"
+            "stack": "system"
         }));
     }
 
@@ -210,7 +213,7 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
             "google" => "8.8.8.8",
             _ => "1.1.1.1",
         };
-        json!({ "servers": [{ "type": "udp", "tag": "dns-local", "server": ip }] })
+        json!({ "servers": [{ "type": "https", "tag": "dns-local", "server": ip, "path": "/dns-query" }] })
     };
 
     json!({
