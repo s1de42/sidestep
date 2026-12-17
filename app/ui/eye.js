@@ -630,7 +630,15 @@
 
   document.addEventListener('pointerleave', () => { hasMouse = false; });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden){ dirty = true; kick(); }
+    if (document.hidden){
+      if (raf){ cancelAnimationFrame(raf); raf = 0; }
+      canvas.width = 1;
+      canvas.height = 1;
+    } else {
+      fit();
+      render(performance.now());
+      kick();
+    }
   });
   window.addEventListener('resize', () => {
     fit();

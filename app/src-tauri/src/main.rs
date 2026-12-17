@@ -485,6 +485,7 @@ async fn start_core(
     }
 
     state.paths.ensure()?;
+    let _ = std::fs::write(&state.paths.log, b"");
     let log = state.paths.log.to_string_lossy().into_owned();
     let cache = state.paths.cache.to_string_lossy().into_owned();
     let rule_dir = state.paths.rules_dir.to_string_lossy().into_owned();
@@ -829,14 +830,27 @@ fn apply_glass(window: &tauri::WebviewWindow, enabled: bool) {
     }
 }
 
-/// Open (or focus) the separate traffic window.
+/// Open (or focus) the separate traffic window (created lazily to save ~80 MB RAM).
 #[tauri::command]
 fn open_traffic_window(app: tauri::AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("traffic")
-        .ok_or_else(|| "traffic window is not available".to_string())?;
-    eprintln!("[traffic] open_traffic_window -> show");
-    window.show().map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window("traffic") {
+        window.show().map_err(|e| e.to_string())?;
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        "traffic",
+        tauri::WebviewUrl::App("traffic.html".into()),
+    )
+    .title("SideStep — трафик")
+    .inner_size(860.0, 600.0)
+    .min_inner_size(560.0, 420.0)
+    .decorations(false)
+    .resizable(true)
+    .center()
+    .build()
+    .map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
 }
@@ -1344,6 +1358,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "traffic" {
+                    return;
+                }
                 eprintln!("[window] close requested: {}", window.label());
                 let app = window.app_handle();
                 let state = app.state::<AppState>();

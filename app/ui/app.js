@@ -575,7 +575,7 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.6 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.7 · ' + coreLabel;
   const ac = $('#aboutCore');
   $('#aboutCore').textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
@@ -695,7 +695,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.6 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.7 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -717,7 +717,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.6';
+  $('#updCurrent').textContent = 'v0.1.7';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -743,11 +743,16 @@ $$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
 }));
 
 /* ---------------- connection ---------------- */
+let lastConnServerId = null;
+let lastConnRendered = false;
 function renderConnection(conn){
   S.connection = conn || { state: 'off' };
   const st = S.connection.state || 'off';
   const changed = st !== lastState;
+  const curId = S.connection.serverId || selectedId || null;
+  const srvChanged = curId !== lastConnServerId;
   lastState = st;
+  lastConnServerId = curId;
 
   if ((st === 'on' || st === 'connecting') && S.connection.serverId){
     if (selectedId !== S.connection.serverId){
@@ -827,8 +832,11 @@ function renderConnection(conn){
       : 'Сначала добавь сервер — вставь ссылку или подписку';
     resetTraffic();
   }
-  updateHeroServer();
-  renderServers();
+  if (changed || srvChanged || !lastConnRendered){
+    lastConnRendered = true;
+    updateHeroServer();
+    renderServers();
+  }
   sendTrafficState();
 }
 
@@ -861,8 +869,10 @@ function updateTraffic(conn){
   $('#statUp').innerHTML = speeds.up.toFixed(1) + '<small>Мбит/с</small>';
   chartHistory.push(Math.max(0, speeds.down));
   chartHistory.shift();
-  drawSpark();
-  if (window.asciiTerm) asciiTerm.traffic(speeds.down, chartHistory);
+  if (!document.hidden){
+    drawSpark();
+    if (window.asciiTerm) asciiTerm.traffic(speeds.down, chartHistory);
+  }
 }
 
 function drawSpark(){
@@ -969,14 +979,19 @@ $('#pingBtn').addEventListener('click', async (e) => {
   }
 });
 
+let pollTicks = 0;
 async function poll(){
   if (polling) return;
+  pollTicks++;
+  if (document.hidden){
+    if (S.connection.state !== 'on' || (pollTicks % 3) !== 0) return;
+  }
   polling = true;
   try {
     const conn = await api('status');
     updateTraffic(conn);
     renderConnection(conn);
-    if (conn.state === 'on' && conn.since){
+    if (!document.hidden && conn.state === 'on' && conn.since){
       $('#statTime').textContent = fmtTime((Date.now() - conn.since) / 1000);
     }
   } catch (_) {
@@ -987,24 +1002,27 @@ async function poll(){
 }
 
 setInterval(() => {
-  if (S.connection.state === 'on' && S.connection.since){
+  if (!document.hidden && S.connection.state === 'on' && S.connection.since){
     $('#statTime').textContent = fmtTime((Date.now() - S.connection.since) / 1000);
   }
 }, 1000);
 
 /* ---------------- traffic window ---------------- */
+let trafficOpened = false;
 function trafficPayload(){
+  const activeSrv = S.servers.find(s => s.id === (S.connection.serverId || selectedId));
   return {
     connection: S.connection,
-    servers: S.servers.map(s => ({ id: s.id, name: cleanName(s.name), country: cleanName(s.country), code: countryCode(s) || '', host: s.host, port: s.port, protocol: protoShort(s), ping: s.ping }))
+    servers: activeSrv ? [{ id: activeSrv.id, name: cleanName(activeSrv.name), country: cleanName(activeSrv.country), code: countryCode(activeSrv) || '', host: activeSrv.host, port: activeSrv.port, protocol: protoShort(activeSrv), ping: activeSrv.ping }] : []
   };
 }
 function sendTrafficState(){
-  if (!trafficChannel) return;
+  if (!trafficChannel || !trafficOpened) return;
   try { trafficChannel.postMessage(trafficPayload()); } catch (_) {}
 }
 
 async function openTraffic(){
+  trafficOpened = true;
   if (DEMO){ window.open('traffic.html', 'sidestep-traffic', 'width=820,height=660'); return; }
   try {
     await api('open_traffic_window');
@@ -1018,10 +1036,12 @@ $('#openTraffic2').addEventListener('click', openTraffic);
 trafficChannel = new BroadcastChannel('sidestep-traffic');
 
 /* ---------------- servers ---------------- */
+let srvLimit = 100;
 const srvSearchEl = $('#srvSearch');
 if (srvSearchEl){
   srvSearchEl.addEventListener('input', (e) => {
     query = e.target.value || '';
+    srvLimit = 100;
     renderServers();
   });
 }
@@ -1055,12 +1075,8 @@ function rowHtml(s, cur){
     <span class="nm"><b>${esc(name)}${s.ai ? ' <span class="ai-badge">' + esc(s.ai) + '</span>' : ''}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(cleanName(s.city && s.city !== s.protocol ? s.city : '')) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
     <span class="pr">${esc(protoShort(s))}</span>
     ${pv}
-    <span class="st ${s.favorite ? 'on' : ''}" data-fav="${esc(s.id)}" title="${s.favorite ? 'Убрать из избранного' : 'В избранное'}">
-      <svg viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.9-4.6 4.4 1.1 6.2L12 17.3 6.5 20.2l1.1-6.2L3 9.6l6.3-.9z"/></svg>
-    </span>
-    <span class="tools"><button class="del" data-del="${esc(s.id)}" title="Удалить">
-      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button></span>
+    <span class="st ${s.favorite ? 'on' : ''}" data-fav="${esc(s.id)}" title="${s.favorite ? 'Убрать из избранного' : 'В избранное'}">★</span>
+    <span class="tools"><button class="del" data-del="${esc(s.id)}" title="Удалить">×</button></span>
   </div>`;
 }
 
@@ -1075,11 +1091,18 @@ function emptyHtml(){
 function renderServers(){
   const items = filteredServers();
   const cur = currentServer();
-  const html = !S.servers.length
-    ? emptyHtml()
-    : !items.length
-      ? '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Ничего не найдено</div>'
-      : items.map(s => rowHtml(s, cur)).join('');
+  let html;
+  if (!S.servers.length){
+    html = emptyHtml();
+  } else if (!items.length){
+    html = '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Ничего не найдено</div>';
+  } else {
+    const shown = items.slice(0, srvLimit);
+    html = shown.map(s => rowHtml(s, cur)).join('');
+    if (items.length > shown.length){
+      html += `<div style="padding:10px;text-align:center"><button class="btn sm" data-more-servers>Показать ещё (осталось ${items.length - shown.length})</button></div>`;
+    }
+  }
   const list = $('#srvList');
   if (list) list.innerHTML = html;
 }
@@ -1134,6 +1157,7 @@ function selectServer(id, notify, connectNow){
 }
 
 function serverListClick(e){
+  if (e.target.closest('[data-more-servers]')){ srvLimit += 150; renderServers(); return; }
   const del = e.target.closest('[data-del]');
   if (del){ e.stopPropagation(); deleteServer(del.dataset.del); return; }
   const fav = e.target.closest('[data-fav]');
@@ -1689,24 +1713,30 @@ let spotX = window.innerWidth / 2, spotY = window.innerHeight * 0.42;
 let spotTX = spotX, spotTY = spotY;
 let spotVisible = false;
 
-// The glow trails the pointer with a soft ease so it never jumps.
+// The glow trails the pointer with a soft ease and sleeps at 0 FPS when idle.
+let spotRAF = 0;
 function spotLoop(){
-  spotX += (spotTX - spotX) * 0.12;
-  spotY += (spotTY - spotY) * 0.12;
+  spotRAF = 0;
+  if (document.hidden || !spotVisible) return;
+  spotX += (spotTX - spotX) * 0.14;
+  spotY += (spotTY - spotY) * 0.14;
   if (spotlightEl) spotlightEl.style.transform = 'translate3d(' + spotX.toFixed(1) + 'px,' + spotY.toFixed(1) + 'px,0)';
-  requestAnimationFrame(spotLoop);
+  if (Math.abs(spotTX - spotX) + Math.abs(spotTY - spotY) > 0.3){
+    spotRAF = requestAnimationFrame(spotLoop);
+  }
 }
 
 document.addEventListener('pointermove', (e) => {
   spotTX = e.clientX;
   spotTY = e.clientY;
   if (spotlightEl && !spotVisible){ spotlightEl.classList.add('on'); spotVisible = true; }
+  if (!spotRAF && !document.hidden) spotRAF = requestAnimationFrame(spotLoop);
 }, { passive: true });
 
 document.addEventListener('pointerleave', () => {
   if (spotlightEl){ spotlightEl.classList.remove('on'); spotVisible = false; }
+  if (spotRAF){ cancelAnimationFrame(spotRAF); spotRAF = 0; }
 });
-spotLoop();
 
 /* ---------------- boot ---------------- */
 function normalizeState(){
