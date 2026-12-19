@@ -1270,6 +1270,7 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
             |_chunk, _total| {},
             move || {
                 let state = app_handle.state::<AppState>();
+                state.conn.lock().unwrap().state = "off".into();
                 stop_process(&state);
                 disable_proxy(&state);
             },
