@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>SideStep VPN — Тихий клиент для свободной сети</title>
+<meta name="description" content="Минималистичный монохромный Windows VPN-клиент на базе Tauri 2 и sing-box 1.15. VLESS Reality, Hysteria2, gRPC, умные правила для ИИ и игр.">
+<link rel="icon" href="logo.png">
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#000000;
+    --text:#f5f5f7;
+    --silver:#d6d6de;
+    --muted:#9a9aa4;
+    --dim:#5e5e68;
+    --accent:#ffffff;
+    --accent-ink:#000000;
+    --radius:16px;
+    --font:"Segoe UI Variable Display","Segoe UI Variable Text","Segoe UI",Inter,system-ui,-apple-system,sans-serif;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth;background:var(--bg)}
+  body{
+    font-family:var(--font);
+    background:var(--bg);
+    color:var(--text);
+    overflow-x:hidden;
+    -webkit-font-smoothing:antialiased;
+    line-height:1.5;
+  }
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  a:focus-visible,button:focus-visible{
+    outline:2px solid #ffffff;
+    outline-offset:3px;
+  }
+  ::selection{background:#ffffff;color:#000000}
+
+  .svg-defs{position:fixed;width:0;height:0;pointer-events:none;opacity:0}
+
+  /* ---------- Top Liquid Mercury Scroll Progress ---------- */
+  .scroll-bar{
+    position:fixed;left:0;top:0;height:2px;width:100%;z-index:130;
+    transform-origin:0 50%;transform:scaleX(0);
+    background:linear-gradient(90deg, rgba(255,255,255,.35), #ffffff 75%, #ffffff);
+    box-shadow:0 0 16px rgba(255,255,255,.85);
+    pointer-events:none;
+  }
+
+  /* ---------- Fixed Monochrome ASCII Eye Stage ---------- */
+  .stage-bg{
+    position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;
+  }
+  .stage-dots{
+    position:absolute;inset:0;
+    background-image:radial-gradient(rgba(255,255,255,.05) 1px, transparent 1.2px);
+    background-size:22px 22px;
+    -webkit-mask-image:radial-gradient(76% 68% at 50% 50%, #000 22%, transparent 100%);
+    mask-image:radial-gradient(76% 68% at 50% 50%, #000 22%, transparent 100%);
+  }
+  .eye-layer{
+    position:absolute;inset:0;
+    opacity:.62;
+    filter:blur(2.1px);
+    transform:scale(1.015);
+    will-change:opacity;
+  }
+  .eye-layer canvas{
+    width:100%;height:100%;display:block;
+  }
+  .stage-vignette{
+    position:absolute;inset:0;
+    background:
+      radial-gradient(84% 74% at 50% 50%, transparent 36%, rgba(0,0,0,.72) 84%, #000 100%),
+      linear-gradient(180deg, rgba(0,0,0,.72) 0%, transparent 15%, transparent 83%, rgba(0,0,0,.86) 100%);
+  }
+  .spotlight{
+    position:absolute;left:0;top:0;width:580px;height:580px;margin:-290px 0 0 -290px;
+    background:radial-gradient(circle at center, rgba(255,255,255,.055), rgba(255,255,255,.014) 44%, transparent 70%);
+    opacity:0;transition:opacity .4s ease;will-change:transform;
+  }
+  .spotlight.on{opacity:1}
+
+  /* ==========================================================
+     LIQUID GLASS OPTICAL MATERIAL SYSTEM (Pure B&W)
+     ========================================================== */
+  .liquid{
+    position:relative;
+    background:linear-gradient(
+      140deg,
+      rgba(255,255,255,.095) 0%,
+      rgba(255,255,255,.024) 46%,
+      rgba(255,255,255,.058) 100%
+    );
+    -webkit-backdrop-filter:blur(18px) saturate(110%) brightness(1.08);
+    backdrop-filter:url(#liquid-refract) blur(13px) brightness(1.08) contrast(1.05);
+    border:1px solid rgba(255,255,255,.11);
+    box-shadow:
+      inset 0 1px 0.5px rgba(255,255,255,.34),
+      inset 0 -1px 1px rgba(255,255,255,.06),
+      inset 0 12px 32px rgba(255,255,255,.025),
+      0 24px 60px -18px rgba(0,0,0,.85);
+    overflow:hidden;
+  }
+  .liquid-deep{
+    background:linear-gradient(
+      145deg,
+      rgba(18,18,22,.64) 0%,
+      rgba(8,8,10,.52) 52%,
+      rgba(22,22,26,.60) 100%
+    );
+    -webkit-backdrop-filter:blur(22px) brightness(1.06);
+    backdrop-filter:url(#liquid-refract) blur(16px) brightness(1.06) contrast(1.04);
+  }
+  /* Specular Fresnel bevel + dynamic cursor-tracking mercury rim */
+  .liquid::before{
+    content:"";
+    position:absolute;inset:0;border-radius:inherit;padding:1px;
+    background:
+      radial-gradient(250px circle at var(--mx, 50%) var(--my, 0%), rgba(255,255,255,.72), transparent 68%),
+      linear-gradient(155deg, rgba(255,255,255,.36) 0%, rgba(255,255,255,.04) 42%, rgba(255,255,255,.02) 68%, rgba(255,255,255,.20) 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;
+    mask-composite:exclude;
+    pointer-events:none;
+    z-index:2;
+  }
+  /* Soft internal caustic sheen following cursor */
+  .liquid::after{
+    content:"";
+    position:absolute;inset:0;border-radius:inherit;
+    background:radial-gradient(340px circle at var(--mx, 50%) var(--my, -20%), rgba(255,255,255,.08), transparent 65%);
+    opacity:var(--caustic, .55);
+    transition:opacity .3s ease;
+    pointer-events:none;
+    z-index:0;
+  }
+  .liquid > *{position:relative;z-index:1}
+
+  /* ---------- Floating Liquid Glass Capsule Navbar ---------- */
+  .topbar{
+    position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:100;
+    width:min(1120px, calc(100% - 28px));
+    height:54px;border-radius:999px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 12px 0 18px;
+    transition:height .28s cubic-bezier(.2,.8,.2,1), top .28s cubic-bezier(.2,.8,.2,1), background .28s ease;
+  }
+  .topbar.scrolled{
+    top:10px;height:48px;
+    background:linear-gradient(140deg, rgba(24,24,28,.62), rgba(10,10,12,.48));
+  }
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand .mark{
+    width:28px;height:28px;border-radius:8px;
+    border:1px solid rgba(255,255,255,.22);
+    overflow:hidden;background:#08080a;display:grid;place-items:center;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
+  }
+  .brand .mark img{width:100%;height:100%;object-fit:cover;display:block;filter:grayscale(1) contrast(1.08)}
+  .brand b{font-family:var(--mono);font-size:12.5px;letter-spacing:.16em;text-transform:uppercase}
+  .ver-tag{
+    font-family:var(--mono);font-size:10px;color:var(--silver);
+    padding:2px 8px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.06);
+  }
+  .nav-links{display:flex;align-items:center;gap:24px;font-size:12.5px;color:var(--muted)}
+  .nav-links a{
+    position:relative;padding:4px 2px;transition:color .18s ease;
+  }
+  .nav-links a::after{
+    content:"";position:absolute;left:0;right:0;bottom:0;height:1px;
+    background:#ffffff;transform:scaleX(0);transform-origin:100% 50%;
+    transition:transform .24s cubic-bezier(.2,.8,.2,1);
+  }
+  .nav-links a:hover{color:#ffffff}
+  .nav-links a:hover::after{transform:scaleX(1);transform-origin:0 50%}
+  .nav-right{display:flex;align-items:center;gap:8px}
+
+  .pulse-pill{
+    display:inline-flex;align-items:center;gap:7px;
+    height:32px;padding:0 12px;border-radius:999px;
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--silver);
+    background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.15);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.24);
+    transition:background .18s ease, transform .15s ease, border-color .18s ease;
+  }
+  .pulse-pill:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.32);color:#fff}
+  .pulse-pill:active{transform:scale(.96)}
+  .live-dot{
+    width:6px;height:6px;border-radius:50%;background:#ffffff;
+    box-shadow:0 0 10px rgba(255,255,255,.95);
+    animation:livePulse 2.1s ease-in-out infinite;
+  }
+  @keyframes livePulse{
+    0%,100%{opacity:.45;transform:scale(.85)}
+    50%{opacity:1;transform:scale(1.15)}
+  }
+
+  /* ---------- Liquid Glass & Mercury Buttons ---------- */
+  .btn{
+    position:relative;overflow:hidden;
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    height:36px;padding:0 16px;border-radius:999px;
+    font-size:12.5px;font-weight:560;
+    background:linear-gradient(145deg, rgba(255,255,255,.11), rgba(255,255,255,.04));
+    border:1px solid rgba(255,255,255,.18);
+    color:var(--text);
+    -webkit-backdrop-filter:blur(14px);
+    backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.32), 0 8px 24px -8px rgba(0,0,0,.7);
+    transition:transform .18s cubic-bezier(.2,.8,.2,1), background .2s ease, border-color .2s ease, box-shadow .2s ease;
+    white-space:nowrap;
+    will-change:transform;
+  }
+  .btn::after{
+    content:"";position:absolute;top:-50%;left:-120%;width:65%;height:200%;
+    background:linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent);
+    transform:skewX(-22deg);
+    transition:left .55s cubic-bezier(.2,.8,.2,1);
+    pointer-events:none;
+  }
+  .btn:hover::after{left:165%}
+  .btn:hover{
+    background:linear-gradient(145deg, rgba(255,255,255,.18), rgba(255,255,255,.07));
+    border-color:rgba(255,255,255,.36);
+  }
+  .btn:active{transform:scale(.97)!important}
+  .btn.primary{
+    background:linear-gradient(180deg, #ffffff 0%, #dcdce4 100%);
+    border-color:#ffffff;
+    color:#000000;font-weight:650;
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 0 28px rgba(255,255,255,.22),
+      0 10px 26px -8px rgba(0,0,0,.85);
+  }
+  .btn.primary::after{
+    background:linear-gradient(90deg, transparent, rgba(255,255,255,.8), transparent);
+  }
+  .btn.primary:hover{
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 0 38px rgba(255,255,255,.38),
+      0 12px 30px -8px rgba(0,0,0,.9);
+  }
+  .btn.lg{height:46px;padding:0 24px;font-size:13.5px}
+  .btn.sm{height:34px;padding:0 15px;font-size:12px}
+  .btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+  main{position:relative;z-index:2}
+
+  /* ==========================================================
+     ACT I — PINNED HERO SEQUENCE (420vh — generous reading time per card)
+     ========================================================== */
+  .hero-track{
+    position:relative;
+    height:420vh;
+  }
+  .hero-pin{
+    position:sticky;top:0;height:100vh;width:100%;
+    overflow:hidden;
+    display:grid;place-items:center;
+  }
+
+  .hud-corners{
+    position:absolute;inset:82px clamp(18px, 4vw, 48px) 26px;
+    pointer-events:none;
+    display:flex;flex-direction:column;justify-content:space-between;
+    font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.08em;
+  }
+  .hud-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .hud-pill{
+    padding:5px 11px;border-radius:999px;
+    background:linear-gradient(135deg, rgba(255,255,255,.08), rgba(255,255,255,.02));
+    border:1px solid rgba(255,255,255,.12);
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
+  }
+  .hud-pill b{color:#ffffff;font-weight:600}
+
+  /* Beat 0: Hero Title Lockup */
+  .hero-center{
+    position:relative;z-index:3;
+    max-width:800px;padding:0 24px;text-align:center;
+    will-change:opacity,transform,filter;
+    animation:heroIn .9s cubic-bezier(.16,1,.3,1) backwards;
+  }
+  @keyframes heroIn{
+    from{opacity:0;transform:translateY(22px) scale(.97);filter:blur(10px)}
+    to{opacity:1;transform:none;filter:blur(0)}
+  }
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:9px;
+    font-family:var(--mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--silver);padding:6px 14px;border-radius:999px;
+    margin-bottom:24px;
+  }
+  .hero-center h1{
+    font-size:clamp(44px, 7.8vw, 90px);
+    font-weight:720;letter-spacing:-.035em;line-height:1.01;
+    text-wrap:balance;
+    background:linear-gradient(180deg, #ffffff 15%, #b8b8c4 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    will-change:letter-spacing;
+  }
+  .hero-center p{
+    max-width:540px;margin:20px auto 30px;
+    font-size:clamp(14.5px, 1.5vw, 17px);color:var(--muted);line-height:1.62;
+  }
+  .hero-cta{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
+
+  .scroll-cue{
+    position:absolute;bottom:26px;left:50%;transform:translateX(-50%);
+    display:flex;flex-direction:column;align-items:center;gap:8px;
+    font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--silver);pointer-events:none;
+    will-change:opacity;
+  }
+  .scroll-mouse{
+    width:20px;height:32px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.32);
+    background:rgba(255,255,255,.04);
+    backdrop-filter:blur(6px);
+    position:relative;
+  }
+  .scroll-wheel{
+    position:absolute;left:50%;top:6px;width:2px;height:7px;margin-left:-1px;
+    border-radius:2px;background:#ffffff;
+    animation:wheelDrop 1.5s cubic-bezier(.4,0,.2,1) infinite;
+  }
+  @keyframes wheelDrop{
+    0%{opacity:0;transform:translateY(0)}
+    30%{opacity:1}
+    100%{opacity:0;transform:translateY(12px)}
+  }
+
+  /* Beats 1 & 2: Floating Liquid Glass Story Cards */
+  .story-beat{
+    position:absolute;z-index:4;max-width:430px;
+    padding:22px 24px;border-radius:18px;
+    opacity:0;pointer-events:none;
+    will-change:opacity,transform,filter;
+  }
+  .story-beat.left{left:clamp(20px, 6vw, 88px);bottom:clamp(56px, 11vh, 108px)}
+  .story-beat.right{right:clamp(20px, 6vw, 88px);bottom:clamp(56px, 11vh, 108px)}
+  .story-beat .sb-num{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:#ffffff;margin-bottom:8px;opacity:.85;
+  }
+  .story-beat h2{font-size:clamp(20px, 2.2vw, 25px);font-weight:660;letter-spacing:-.02em;line-height:1.2}
+  .story-beat p{font-size:13.5px;color:var(--silver);opacity:.82;margin-top:9px;line-height:1.6}
+
+  /* ==========================================================
+     INFINITE LIQUID GLASS TELEMETRY TICKER
+     ========================================================== */
+  .ticker-wrap{
+    position:relative;z-index:3;
+    max-width:1160px;margin:8px auto 0;
+    padding:0 clamp(18px, 4vw, 36px);
+  }
+  .ticker-strip{
+    height:44px;border-radius:999px;
+    display:flex;align-items:center;overflow:hidden;
+    -webkit-mask-image:linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+    mask-image:linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  }
+  .ticker-track{
+    display:flex;align-items:center;gap:28px;
+    white-space:nowrap;
+    font-family:var(--mono);font-size:11px;letter-spacing:.15em;text-transform:uppercase;
+    color:var(--silver);
+    will-change:transform;
+    padding-left:28px;
+  }
+  .ticker-track span.sep{color:var(--dim)}
+
+  /* ==========================================================
+     CONTENT SECTIONS & WORD-MASK REVEALS
+     ========================================================== */
+  .section{
+    position:relative;
+    max-width:1160px;margin:0 auto;
+    padding:clamp(68px, 10vh, 120px) clamp(18px, 4vw, 36px);
+    scroll-margin-top:84px;
+  }
+  .sec-head{max-width:640px;margin-bottom:42px}
+  .sec-tag{
+    font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--silver);margin-bottom:10px;
+  }
+  .sec-head h2{
+    font-size:clamp(28px, 4.1vw, 46px);font-weight:690;letter-spacing:-.028em;line-height:1.12;
+  }
+  .sec-head p{font-size:15px;color:var(--muted);margin-top:12px;line-height:1.65}
+
+  .w-mask{display:inline-block;overflow:hidden;vertical-align:bottom;padding-bottom:3px;margin-bottom:-3px}
+  .w-in{
+    display:inline-block;
+    transform:translateY(85%);opacity:0;filter:blur(6px);
+    transition:
+      transform .68s cubic-bezier(.16,1,.3,1),
+      opacity .55s ease,
+      filter .55s ease;
+    transition-delay:var(--wd, 0ms);
+  }
+  .words-ready.in .w-in{
+    transform:translateY(0);opacity:1;filter:blur(0);
+  }
+
+  /* ---------- ACT II: Liquid Glass Interactive Client ---------- */
+  .client-perspective{perspective:1500px}
+  .mock-win{
+    border-radius:18px;
+    transform-origin:50% 20%;
+    will-change:transform,opacity;
+  }
+  .mw-top{
+    height:46px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 16px;
+    border-bottom:1px solid rgba(255,255,255,.09);
+    background:rgba(255,255,255,.03);
+  }
+  .mw-brand{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12px;letter-spacing:.14em}
+  .mw-brand img{width:20px;height:20px;border-radius:5px;filter:grayscale(1) contrast(1.1)}
+  .mw-brand small{color:var(--dim);font-size:10px}
+  .mw-dots{display:flex;gap:12px;color:var(--muted);font-family:var(--mono);font-size:12px}
+  .mw-body{display:grid;grid-template-columns:60px minmax(0,1fr);min-height:430px}
+  .mw-rail{
+    border-right:1px solid rgba(255,255,255,.08);padding:12px 0;
+    display:flex;flex-direction:column;align-items:center;gap:8px;
+    background:rgba(0,0,0,.22);
+  }
+  .mw-nav{
+    width:42px;height:40px;border-radius:9px;display:grid;place-items:center;
+    color:var(--muted);border:1px solid transparent;overflow:hidden;
+    transition:background .16s, border-color .16s, color .16s;
+  }
+  .mw-nav.active{
+    background:rgba(255,255,255,.10);
+    border-color:rgba(255,255,255,.22);
+    color:#ffffff;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
+  }
+  .mw-nav.photo{padding:2px}
+  .mw-nav.photo img{width:100%;height:100%;object-fit:cover;border-radius:7px;filter:grayscale(1) contrast(1.08)}
+  .mw-nav svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6}
+  .mw-main{padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+  .mw-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .mw-head h3{font-size:17px;font-weight:600}
+  .mw-head h3::before{content:"> ";font-family:var(--mono);color:var(--dim)}
+  .mw-head h3::after{content:"_";font-family:var(--mono);color:var(--silver);animation:blink 1.05s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+
+  .mw-pill{
+    display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 11px;border-radius:999px;
+    font-family:var(--mono);font-size:11px;font-weight:600;
+    border:1px solid rgba(255,255,255,.14);
+    background:rgba(255,255,255,.05);
+    color:var(--muted);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .mw-pill .pdot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .mw-pill.on{color:#ffffff;border-color:rgba(255,255,255,.38);background:rgba(255,255,255,.11)}
+  .mw-pill.on .pdot{box-shadow:0 0 10px #ffffff}
+  .mw-pill.busy{color:var(--silver);border-color:rgba(255,255,255,.24)}
+
+  .mw-grid{display:grid;grid-template-columns:1.25fr .85fr;gap:12px}
+  .mw-card{
+    background:linear-gradient(145deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
+    border:1px solid rgba(255,255,255,.11);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.20);
+    border-radius:12px;padding:16px;
+    display:flex;flex-direction:column;justify-content:space-between;gap:12px;
+  }
+  .mw-status-top{display:flex;align-items:center;gap:12px}
+  .mw-shield{
+    width:34px;height:34px;border-radius:9px;
+    border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.05);
+    display:grid;place-items:center;color:var(--muted);
+    transition:color .2s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease;
+  }
+  .mw-shield.on{
+    color:#ffffff;border-color:rgba(255,255,255,.45);
+    background:rgba(255,255,255,.14);
+    box-shadow:0 0 18px rgba(255,255,255,.16), inset 0 1px 0 rgba(255,255,255,.4);
+  }
+  .mw-shield svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8}
+  .mw-st-title{font-family:var(--mono);font-size:14.5px;font-weight:600}
+  .mw-st-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .mw-term{
+    font-family:var(--mono);font-size:11.5px;line-height:1.65;color:var(--muted);
+    background:rgba(0,0,0,.52);
+    border:1px solid rgba(255,255,255,.09);
+    border-radius:9px;
+    padding:10px 13px;white-space:pre;overflow-x:auto;
+  }
+  .mw-term .ok{color:#ffffff;font-weight:700}
+  .mw-term .warn{color:var(--silver)}
+  .mw-term .hi{color:#ffffff}
+  .mw-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+
+  .mw-stats{display:flex;flex-direction:column;justify-content:space-between;gap:10px}
+  .mw-kv{display:flex;justify-content:space-between;align-items:baseline;font-size:12px}
+  .mw-kv span{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+  .mw-kv b{font-family:var(--mono);font-size:14px;font-variant-numeric:tabular-nums;color:#ffffff}
+
+  .mw-servers{
+    border:1px solid rgba(255,255,255,.10);
+    border-radius:12px;
+    background:rgba(255,255,255,.03);
+    overflow:hidden;
+  }
+  .mw-srv-row{
+    width:100%;text-align:left;
+    display:grid;grid-template-columns:30px minmax(0,1fr) 100px 64px;align-items:center;gap:10px;
+    padding:10px 14px;border-top:1px solid rgba(255,255,255,.07);
+    font-size:12.5px;cursor:pointer;
+    transition:background .16s ease;
+  }
+  .mw-srv-row:focus-visible{outline-offset:-2px}
+  .mw-srv-row:first-child{border-top:0}
+  .mw-srv-row:hover{background:rgba(255,255,255,.065)}
+  .mw-srv-row.sel{
+    background:linear-gradient(90deg, rgba(255,255,255,.15), rgba(255,255,255,.04));
+    box-shadow:inset 2px 0 0 #ffffff;
+  }
+  .mw-cc{
+    font-family:var(--mono);font-size:10px;font-weight:700;color:#ffffff;
+    padding:2px 0;text-align:center;border-radius:4px;
+    background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);
+  }
+  .mw-sn b{font-weight:560}
+  .mw-sn small{color:var(--muted);margin-left:6px;font-size:11px}
+  .mw-ai{
+    font-family:var(--mono);font-size:9px;color:#ffffff;
+    border:1px solid rgba(255,255,255,.32);
+    background:rgba(255,255,255,.08);
+    padding:1px 5px;border-radius:4px;margin-left:7px;
+  }
+  .mw-pr{font-family:var(--mono);font-size:11px;color:var(--muted);text-align:right}
+  .mw-pg{font-family:var(--mono);font-size:11.5px;color:#ffffff;text-align:right}
+
+  /* ---------- ACT III: 3D Tilt Liquid Glass Bento Grid ---------- */
+  .bento{
+    display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:18px;
+  }
+  .fcard{
+    padding:25px;border-radius:var(--radius);
+    display:flex;flex-direction:column;gap:12px;
+    opacity:0;
+    transform:perspective(950px) translateY(28px) rotateX(4deg);
+    transition:
+      opacity .6s cubic-bezier(.16,1,.3,1),
+      transform .22s cubic-bezier(.2,.8,.2,1),
+      box-shadow .25s ease;
+    will-change:transform,opacity;
+  }
+  .fcard.in{
+    opacity:1;
+    transform:perspective(950px) translateY(0) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
+  }
+  .fcard:hover{
+    box-shadow:
+      inset 0 1px 0.5px rgba(255,255,255,.48),
+      inset 0 -1px 1px rgba(255,255,255,.09),
+      0 28px 65px -16px rgba(0,0,0,.92);
+  }
+  .fcard .ftag{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--muted);display:flex;align-items:center;justify-content:space-between;
+  }
+  .fcard .ftag i{
+    font-style:normal;color:#ffffff;
+    padding:2px 7px;border-radius:999px;
+    background:rgba(255,255,255,.08);
+    border:1px solid rgba(255,255,255,.16);
+    font-size:9.5px;
+  }
+  .fcard h3{font-size:17.5px;font-weight:640;letter-spacing:-.015em}
+  .fcard p{font-size:13.5px;color:var(--silver);opacity:.82;line-height:1.64}
+
+  /* ---------- ACT IV: Live Animated ASCII Packet Routing ---------- */
+  .pipe-card{
+    padding:clamp(22px, 3.5vw, 36px);border-radius:18px;
+  }
+  .pipe-ascii{
+    font-family:var(--mono);font-size:clamp(11px, 1.15vw, 13px);line-height:1.8;
+    color:var(--muted);
+    background:rgba(0,0,0,.52);
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
+    border-radius:12px;padding:18px 22px;overflow-x:auto;white-space:pre;
+  }
+  .pipe-ascii .hi{color:#ffffff;font-weight:600}
+  .pipe-ascii .pulse-wire{color:#ffffff;font-weight:700}
+  .specs-row{
+    display:grid;grid-template-columns:repeat(4, minmax(0,1fr));gap:14px;margin-top:18px;
+  }
+  .spec{
+    padding:16px 18px;border-radius:14px;
+    transform:perspective(800px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transition:transform .2s cubic-bezier(.2,.8,.2,1);
+  }
+  .spec b{display:block;font-family:var(--mono);font-size:20px;color:#ffffff;letter-spacing:-.02em}
+  .spec span{font-size:12px;color:var(--muted);margin-top:4px;display:block}
+
+  /* ---------- ACT V: Final Liquid Glass CTA ---------- */
+  .cta-wrap{
+    text-align:center;padding:clamp(56px, 9vh, 96px) 24px;
+    border-radius:22px;
+  }
+  .cta-wrap h2{
+    font-size:clamp(32px, 4.8vw, 54px);font-weight:720;letter-spacing:-.032em;
+    background:linear-gradient(180deg, #ffffff 20%, #b4b4c0 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .cta-wrap p{max-width:500px;margin:14px auto 30px;color:var(--silver);opacity:.84;font-size:15px}
+  .cta-meta{
+    margin-top:22px;font-family:var(--mono);font-size:11.5px;color:var(--muted);
+    display:flex;justify-content:center;gap:18px;flex-wrap:wrap;
+  }
+
+  footer{
+    position:relative;z-index:2;
+    max-width:1160px;margin:0 auto;padding:28px clamp(18px, 4vw, 36px) 46px;
+    border-top:1px solid rgba(255,255,255,.08);
+    display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+    font-family:var(--mono);font-size:11.5px;color:var(--dim);
+  }
+  footer a{color:var(--muted);transition:color .16s}
+  footer a:hover{color:#ffffff}
+
+  @media (max-width: 920px){
+    .nav-links{display:none}
+    .mw-grid{grid-template-columns:1fr}
+    .bento{grid-template-columns:1fr 1fr}
+    .specs-row{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width: 600px){
+    .bento{grid-template-columns:1fr}
+    .mw-body{grid-template-columns:1fr}
+    .mw-rail{display:none}
+    .mw-srv-row{grid-template-columns:30px minmax(0,1fr) 60px}
+    .mw-pr{display:none}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    .hero-center{animation:none}
+    .live-dot,.scroll-wheel,.mw-head h3::after{animation:none}
+    .w-in,.fcard{transition:none;transform:none;opacity:1;filter:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- Optical SVG Displacement Filter for Real Liquid Glass Refraction -->
+<svg class="svg-defs" aria-hidden="true">
+  <defs>
+    <filter id="liquid-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.013 0.017" numOctaves="2" seed="9" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2.4" result="smooth"/>
+      <feDisplacementMap in="SourceGraphic" in2="smooth" scale="11" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+
+<div class="scroll-bar" id="scrollBar"></div>
+
+<!-- Fixed Monochrome ASCII Eye & Ripple Backdrop -->
+<div class="stage-bg" aria-hidden="true">
+  <div class="stage-dots"></div>
+  <div class="eye-layer" id="eyeLayer">
+    <canvas id="eyeCanvas"></canvas>
+  </div>
+  <div class="stage-vignette"></div>
+  <div class="spotlight" id="spotlight"></div>
+</div>
+
+<!-- Floating Liquid Glass Capsule Navbar -->
+<header class="topbar liquid" id="topbar">
+  <a href="#" class="brand">
+    <span class="mark"><img src="logo.png" alt="SideStep" width="28" height="28"></span>
+    <b translate="no">SideStep</b>
+    <span class="ver-tag" translate="no">v0.1.8</span>
+  </a>
+  <nav class="nav-links">
+    <a href="#awakening">Пробуждение</a>
+    <a href="#client-sec">Интерфейс</a>
+    <a href="#features-sec">Возможности</a>
+    <a href="#arch-sec">Под капотом</a>
+  </nav>
+  <div class="nav-right">
+    <a class="btn primary sm" href="https://github.com/s1de42/sidestep/releases/latest/download/SideStep_0.1.8_x64-setup.exe">
+      Скачать .exe
+    </a>
+  </div>
+</header>
+
+<main>
+  <!-- ========================================================
+       ACT I — FAST SCROLL SEQUENCE: EYE AWAKENING (opens in ~260px)
+       ======================================================== -->
+  <section class="hero-track" id="awakening">
+    <div class="hero-pin">
+
+      <div class="hud-corners">
+        <div class="hud-row">
+          <span class="hud-pill">CORE // <b>SING-BOX 1.15</b></span>
+          <span class="hud-pill">EYE_OPEN // <b id="hudOpen">05%</b></span>
+        </div>
+        <div class="hud-row">
+          <span class="hud-pill">STATE // <b id="hudState">DORMANT</b></span>
+          <span class="hud-pill">GAZE // <b id="hudGaze">CURSOR_LOCK</b></span>
+        </div>
+      </div>
+
+      <!-- Beat 0: Hero Title -->
+      <div class="hero-center" id="beat0">
+        <div class="eyebrow liquid"><span class="live-dot"></span><span>Windows 10 / 11 · VLESS Reality · Hysteria2</span></div>
+        <h1 id="heroTitle">Тихий шаг<br>в свободную сеть</h1>
+        <p>Минималистичный монохромный VPN-клиент на Tauri 2 и Rust. Точечные правила для ИИ, мессенджеров и игр — без рекламы, телеметрии и лишнего веса.</p>
+        <div class="hero-cta">
+          <a class="btn primary lg" href="https://github.com/s1de42/sidestep/releases/latest/download/SideStep_0.1.8_x64-setup.exe">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+            Скачать для Windows
+          </a>
+          <a class="btn lg" href="https://github.com/s1de42/sidestep" target="_blank" rel="noopener">
+            GitHub · s1de42/sidestep
+          </a>
+        </div>
+      </div>
+
+      <!-- Beat 1: Liquid Glass story card -->
+      <div class="story-beat left liquid" id="beat1">
+        <div class="sb-num">01 // ПРОБУЖДЕНИЕ ТУННЕЛЯ</div>
+        <h2>Для провайдера — обычный HTTPS. Для тебя — открытый мир.</h2>
+        <p>Маскировка VLESS Reality с отпечатком uTLS и протокол Hysteria2 (QUIC/UDP) проходят сквозь фильтрацию без потери скорости.</p>
+      </div>
+
+      <!-- Beat 2: Liquid Glass story card -->
+      <div class="story-beat right liquid" id="beat2">
+        <div class="sb-num">02 // ТОЧЕЧНЫЙ МАРШРУТ</div>
+        <h2>Через VPN идёт только то, что выбрал ты.</h2>
+        <p>Claude, Gemini, ChatGPT, YouTube и Discord — в зашифрованный канал. Steam, локальные сервисы и игры — напрямую с пингом 1 мс.</p>
+      </div>
+
+      <div class="scroll-cue" id="scrollCue">
+        <div class="scroll-mouse"><span class="scroll-wheel"></span></div>
+        <span>Лёгкий скролл</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Kinetic Monochrome Liquid Glass Telemetry Ribbon -->
+  <div class="ticker-wrap">
+    <div class="ticker-strip liquid">
+      <div class="ticker-track" id="tickerTrack">
+        <span>VLESS REALITY uTLS</span><span class="sep">✦</span>
+        <span>HYSTERIA2 QUIC/UDP</span><span class="sep">✦</span>
+        <span>SING-BOX 1.15 CORE</span><span class="sep">✦</span>
+        <span>SPLIT TUNNELING (.EXE / SNI)</span><span class="sep">✦</span>
+        <span>DNS OVER HTTPS</span><span class="sep">✦</span>
+        <span>FAIL-CLOSED KILL SWITCH</span><span class="sep">✦</span>
+        <span>TAURI 2 + RUST</span><span class="sep">✦</span>
+        <span>ZERO TELEMETRY</span><span class="sep">✦</span>
+        <span>VLESS REALITY uTLS</span><span class="sep">✦</span>
+        <span>HYSTERIA2 QUIC/UDP</span><span class="sep">✦</span>
+        <span>SING-BOX 1.15 CORE</span><span class="sep">✦</span>
+        <span>SPLIT TUNNELING (.EXE / SNI)</span><span class="sep">✦</span>
+        <span>DNS OVER HTTPS</span><span class="sep">✦</span>
+        <span>FAIL-CLOSED KILL SWITCH</span><span class="sep">✦</span>
+        <span>TAURI 2 + RUST</span><span class="sep">✦</span>
+        <span>ZERO TELEMETRY</span><span class="sep">✦</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       ACT II — INTERACTIVE LIQUID GLASS CLIENT PREVIEW
+       ======================================================== -->
+  <section class="section" id="client-sec">
+    <div class="sec-head">
+      <div class="sec-tag" data-scramble>// ИНТЕРФЕЙС КЛИЕНТА</div>
+      <h2 data-words>Ничего лишнего. Попробуй прямо здесь.</h2>
+      <p>Нажми «Отключить / Подключить» или выбери другой сервер в списке — окно повторяет реальную механику SideStep.</p>
+    </div>
+
+    <div class="client-perspective">
+      <div class="mock-win liquid liquid-deep" id="mockWin">
+        <div class="mw-top">
+          <div class="mw-brand">
+            <img src="logo.png" alt="" width="20" height="20">
+            <b translate="no">SIDESTEP</b><small translate="no">MONO</small>
+          </div>
+          <div class="mw-dots" aria-hidden="true"><span>—</span><span>□</span><span>×</span></div>
+        </div>
+        <div class="mw-body">
+          <div class="mw-rail">
+            <div class="mw-nav photo active" title="Связь"><img src="svyaz.jpg" alt="Связь" width="38" height="36"></div>
+            <div class="mw-nav" title="Правила"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M18 10l2 2-2 2"/></svg></div>
+            <div class="mw-nav" title="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M16 7h4M4 17h4M12 17h8"/><path d="M14 5v4M10 15v4"/></svg></div>
+          </div>
+
+          <div class="mw-main">
+            <div class="mw-head">
+              <h3>Подключение</h3>
+              <div class="mw-pill on" id="demoPill"><span class="pdot"></span><span id="demoPillTxt">[ ЗАЩИЩЕНО ]</span></div>
+            </div>
+
+            <div class="mw-grid">
+              <div class="mw-card">
+                <div class="mw-status-top">
+                  <div class="mw-shield on" id="demoShield">
+                    <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 8.2-7 9-4-.8-7-4.6-7-9V6l7-3z"/></svg>
+                  </div>
+                  <div>
+                    <div class="mw-st-title" id="demoHeroTitle">Netherlands, Amsterdam</div>
+                    <div class="mw-st-sub" id="demoHeroSub">Трафик шифруется · VLESS Reality · IP скрыт</div>
+                  </div>
+                </div>
+
+                <div class="mw-term" id="demoTerm"></div>
+
+                <div class="mw-actions">
+                  <button class="btn sm" id="demoToggleBtn">Отключить</button>
+                  <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="demoPingTxt">пинг 18 мс</span>
+                </div>
+              </div>
+
+              <div class="mw-card mw-stats">
+                <div class="mw-kv"><span>СЕРВЕР</span><b id="demoSrvName">Netherlands</b></div>
+                <div class="mw-kv"><span>ЗАГРУЗКА</span><b id="demoDown">84.6 Мбит/с</b></div>
+                <div class="mw-kv"><span>ОТДАЧА</span><b id="demoUp">31.2 Мбит/с</b></div>
+                <div class="mw-kv"><span>РЕЖИМ</span><b>По правилам</b></div>
+              </div>
+            </div>
+
+            <div class="mw-servers" id="demoServers">
+              <button type="button" class="mw-srv-row sel" data-idx="0">
+                <span class="mw-cc">NL</span>
+                <span class="mw-sn"><b>Netherlands</b><small>Amsterdam</small><span class="mw-ai">AI</span></span>
+                <span class="mw-pr" translate="no">VLESS Reality</span>
+                <span class="mw-pg">18 мс</span>
+              </button>
+              <button type="button" class="mw-srv-row" data-idx="1">
+                <span class="mw-cc">DE</span>
+                <span class="mw-sn"><b>Germany</b><small>Frankfurt</small><span class="mw-ai">AI</span></span>
+                <span class="mw-pr" translate="no">Hysteria2</span>
+                <span class="mw-pg">23 мс</span>
+              </button>
+              <button type="button" class="mw-srv-row" data-idx="2">
+                <span class="mw-cc">FI</span>
+                <span class="mw-sn"><b>Finland</b><small>Helsinki</small><span class="mw-ai">AI</span></span>
+                <span class="mw-pr" translate="no">VLESS gRPC</span>
+                <span class="mw-pg">14 мс</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================
+       ACT III — 3D TILT LIQUID GLASS BENTO GRID
+       ======================================================== -->
+  <section class="section" id="features-sec">
+    <div class="sec-head">
+      <div class="sec-tag" data-scramble>// ВОЗМОЖНОСТИ</div>
+      <h2 data-words>Сделан для ежедневной работы без трения.</h2>
+      <p>Полупрозрачные панели Liquid Glass преломляют живой ASCII-фон, а под капотом — нативная скорость Rust без лишних процессов.</p>
+    </div>
+
+    <div class="bento">
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>01 // AI_PROFILE</span><i>CLAUDE · GEMINI</i></div>
+        <h3>Профиль Popular AI и детектор ИИ</h3>
+        <p>Встроенная кнопка «ИИ» сама проверяет, открываются ли Claude и Gemini через сервер, а профиль Popular AI пускает нейросети в туннель одним тумблером.</p>
+      </article>
+
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>02 // CORE</span><i>SING-BOX 1.15</i></div>
+        <h3>Все актуальные протоколы</h3>
+        <p>VLESS Reality (uTLS), Hysteria2 (QUIC/UDP), gRPC TLS с привязкой сертификатов, VMess, Trojan и Shadowsocks — плюс импорт и обновление подписок в 1 клик.</p>
+      </article>
+
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>03 // ROUTING</span><i>SPLIT_TUNNEL</i></div>
+        <h3>Раздельное туннелирование</h3>
+        <p>Пускай в VPN только выбранные домены, категории или `.exe`-процессы (Chrome, Telegram, Discord), оставляя игры и локальные сайты напрямую без задержек.</p>
+      </article>
+
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>04 // NETWORK</span><i>TUN &amp; PROXY</i></div>
+        <h3>Системный прокси и TUN-режим</h3>
+        <p>Мгновенный системный прокси без прав админа или полноценный виртуальный сетевой адаптер TUN с автоматическим перезапуском через UAC и DNS over HTTPS.</p>
+      </article>
+
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>05 // SAFETY</span><i>FAIL_CLOSED</i></div>
+        <h3>Kill Switch по процессам</h3>
+        <p>Защита от случайной утечки реального IP: при неожиданном падении ядра прокси блокирует выход напрямую и мгновенно закрывает указанные программы.</p>
+      </article>
+
+      <article class="fcard liquid tilt-card">
+        <div class="ftag"><span>06 // NATIVE</span><i>TAURI 2 + RUST</i></div>
+        <h3>Лёгкий и самообновляемый</h3>
+        <p>Установщик ~22 МБ, бережная работа с оперативной памятью в трее и встроенное обновление с криптографической подписью прямо из GitHub Releases.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ========================================================
+       ACT IV — LIVE ARCHITECTURE & PACKET FLOW
+       ======================================================== -->
+  <section class="section" id="arch-sec">
+    <div class="sec-head">
+      <div class="sec-tag" data-scramble>// АРХИТЕКТУРА</div>
+      <h2 data-words>Как движется трафик внутри SideStep.</h2>
+      <p>Локальные базы правил `geosite` и `geoip` уже зашиты в клиент — старт происходит мгновенно без внешних запросов.</p>
+    </div>
+
+    <div class="pipe-card liquid liquid-deep">
+      <div class="pipe-ascii" id="pipeAscii"></div>
+
+      <div class="specs-row">
+        <div class="spec liquid tilt-card"><b data-count="22.0" data-suffix=" МБ" data-dec="1">22.0 МБ</b><span>размер установщика NSIS</span></div>
+        <div class="spec liquid tilt-card"><b data-count="5" data-suffix=" протоколов" data-dec="0">5 протоколов</b><span>VLESS · HY2 · VMess · Trojan · SS</span></div>
+        <div class="spec liquid tilt-card"><b data-count="1" data-suffix=" мс" data-dec="0">1 мс</b><span>локальный маршрут DIRECT для игр</span></div>
+        <div class="spec liquid tilt-card"><b data-count="0" data-suffix="% телеметрии" data-dec="0">0% телеметрии</b><span>открытый исходный код Rust + JS</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================
+       ACT V — FINAL LIQUID GLASS DOWNLOAD CTA
+       ======================================================== -->
+  <section class="section" id="download-sec">
+    <div class="cta-wrap liquid">
+      <div class="eyebrow liquid"><span class="live-dot"></span><span>Актуальный релиз · v0.1.8 · Monochrome</span></div>
+      <h2 data-words>Открой взгляд на сеть</h2>
+      <p>Установи SideStep за 5 секунд, импортируй свою подписку или VLESS/HY2-ключ и включи нужные профили.</p>
+      <div class="hero-cta">
+        <a class="btn primary lg" href="https://github.com/s1de42/sidestep/releases/latest/download/SideStep_0.1.8_x64-setup.exe">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+          Скачать SideStep v0.1.8 (x64)
+        </a>
+        <a class="btn lg" href="https://github.com/s1de42/sidestep/releases" target="_blank" rel="noopener">
+          Все релизы на GitHub
+        </a>
+      </div>
+      <div class="cta-meta">
+        <span>Windows 10 / 11 (64-bit)</span>
+        <span>·</span>
+        <span>Подписанные автообновления</span>
+        <span>·</span>
+        <span>0% телеметрии</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>SIDESTEP VPN // MONOCHROME LIQUID EDITION</span>
+  <div>
+    <a href="https://github.com/s1de42/sidestep" target="_blank" rel="noopener">GitHub (s1de42/sidestep)</a>
+  </div>
+</footer>
+
+<script src="eye-scroll.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
