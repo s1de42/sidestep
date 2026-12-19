@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 /// Returns true when a string looks like a remote subscription (http/https).
+#[allow(dead_code)]
 pub fn is_url(text: &str) -> bool {
     let t = text.trim().to_ascii_lowercase();
     t.starts_with("http://") || t.starts_with("https://")

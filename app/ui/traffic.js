@@ -91,16 +91,25 @@ function applyPayload(p){
   setText($('#twFoot'), srv
     ? (srv.protocol + ' · ' + srv.host + ':' + srv.port + (srv.ping != null ? ' · ' + srv.ping + ' мс' : '') + ' · ' + serverTitle(srv))
     : 'Сервер не выбран');
+  kickSpeeds();
 }
 
+let speedRAF = 0;
 function paintSpeeds(){
+  speedRAF = 0;
+  if (document.hidden) return;
   shown.down += (target.down - shown.down) * 0.16;
   shown.up += (target.up - shown.up) * 0.16;
-  if (Math.abs(target.down - shown.down) < 0.004) shown.down = target.down;
-  if (Math.abs(target.up - shown.up) < 0.004) shown.up = target.up;
+  const settleDown = Math.abs(target.down - shown.down) < 0.004;
+  const settleUp = Math.abs(target.up - shown.up) < 0.004;
+  if (settleDown) shown.down = target.down;
+  if (settleUp) shown.up = target.up;
   setHtml($('#twDown'), fmtSpeed(shown.down) + ' <small>Мбит/с</small>');
   setHtml($('#twUp'), fmtSpeed(shown.up) + ' <small>Мбит/с</small>');
-  requestAnimationFrame(paintSpeeds);
+  if (!settleDown || !settleUp) speedRAF = requestAnimationFrame(paintSpeeds);
+}
+function kickSpeeds(){
+  if (!speedRAF && !document.hidden) speedRAF = requestAnimationFrame(paintSpeeds);
 }
 
 let demoConn = null;
@@ -221,7 +230,10 @@ function hexA(color, a){
 }
 
 window.addEventListener('resize', fit);
-setInterval(drawChart, 1000);
+setInterval(() => { if (!document.hidden) drawChart(); }, 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden){ drawChart(); kickSpeeds(); }
+});
 
 /* ---------------- titlebar ---------------- */
 const closeBtn = $('#winClose');
@@ -236,19 +248,25 @@ if (tauriWin){
 
 /* ---------------- spotlight ---------------- */
 const spotEl = document.getElementById('spot');
-let sx = innerWidth / 2, sy = innerHeight / 2, tx = sx, ty = sy, spotOn = false;
+let sx = innerWidth / 2, sy = innerHeight / 2, tx = sx, ty = sy, spotOn = false, spotRAF = 0;
 function spotLoop(){
+  spotRAF = 0;
+  if (document.hidden || !spotOn) return;
   sx += (tx - sx) * 0.12;
   sy += (ty - sy) * 0.12;
   if (spotEl) spotEl.style.transform = 'translate3d(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px,0)';
-  requestAnimationFrame(spotLoop);
+  if (Math.abs(tx - sx) + Math.abs(ty - sy) > 0.3) spotRAF = requestAnimationFrame(spotLoop);
 }
 document.addEventListener('pointermove', (e) => {
   tx = e.clientX; ty = e.clientY;
   if (spotEl && !spotOn){ spotEl.style.opacity = '1'; spotOn = true; }
+  if (!spotRAF && !document.hidden) spotRAF = requestAnimationFrame(spotLoop);
 }, { passive: true });
+document.addEventListener('pointerleave', () => {
+  if (spotEl){ spotEl.style.opacity = '0'; spotOn = false; }
+  if (spotRAF){ cancelAnimationFrame(spotRAF); spotRAF = 0; }
+});
 
 requestAnimationFrame(fit);
-spotLoop();
-paintSpeeds();
+kickSpeeds();
 boot();

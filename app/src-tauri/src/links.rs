@@ -367,10 +367,21 @@ fn badge_colors(seed: &str) -> (String, String) {
 fn transport(net: &str, q: &HashMap<String, String>) -> Option<Value> {
     match net {
         "ws" => {
-            let path = q.get("path").cloned().unwrap_or_else(|| "/".into());
+            let raw_path = q.get("path").cloned().unwrap_or_else(|| "/".into());
+            let (path, early_data) = match raw_path.split_once("?ed=") {
+                Some((p, ed)) => (
+                    if p.is_empty() { "/".to_string() } else { p.to_string() },
+                    ed.split('&').next().and_then(|n| n.parse::<u32>().ok()),
+                ),
+                None => (raw_path, None),
+            };
             let mut v = json!({ "type": "ws", "path": path });
-            if let Some(h) = q.get("host").filter(|h| !h.is_empty()) {
-                v["headers"] = json!({ "Host": h });
+            if let Some(ed) = early_data.filter(|&n| n > 0) {
+                v["max_early_data"] = json!(ed);
+                v["early_data_header_name"] = json!("Sec-WebSocket-Protocol");
+            }
+            if let Some(h) = q.get("host").filter(|h| !h.trim().is_empty()) {
+                v["headers"] = json!({ "Host": h.trim() });
             }
             Some(v)
         }
@@ -378,10 +389,19 @@ fn transport(net: &str, q: &HashMap<String, String>) -> Option<Value> {
             "type": "grpc",
             "service_name": q.get("serviceName").cloned().unwrap_or_default()
         })),
-        "http" | "h2" => Some(json!({
-            "type": "http",
-            "host": [q.get("host").cloned().unwrap_or_default()]
-        })),
+        "http" | "h2" => {
+            let mut v = json!({ "type": "http" });
+            if let Some(h) = q.get("host").filter(|h| !h.trim().is_empty()) {
+                let hosts: Vec<&str> = h.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                if !hosts.is_empty() {
+                    v["host"] = json!(hosts);
+                }
+            }
+            if let Some(p) = q.get("path").filter(|p| !p.trim().is_empty()) {
+                v["path"] = json!(p.trim());
+            }
+            Some(v)
+        }
         "httpupgrade" => Some(json!({
             "type": "httpupgrade",
             "host": q.get("host").cloned().unwrap_or_default(),
@@ -391,18 +411,32 @@ fn transport(net: &str, q: &HashMap<String, String>) -> Option<Value> {
     }
 }
 
+fn normalize_utls_fp(raw: Option<&String>) -> &'static str {
+    let s = raw.map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
+    match s.as_str() {
+        "chrome" => "chrome",
+        "firefox" => "firefox",
+        "edge" => "edge",
+        "safari" => "safari",
+        "360" => "360",
+        "qq" => "qq",
+        "ios" => "ios",
+        "android" => "android",
+        "random" => "random",
+        "randomized" => "randomized",
+        _ => "chrome",
+    }
+}
+
 fn tls_settings(q: &HashMap<String, String>, host: &str, reality: bool) -> Value {
     let sni = q
         .get("sni")
         .or_else(|| q.get("host"))
+        .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .cloned()
+        .map(str::to_string)
         .unwrap_or_else(|| host.to_string());
-    let fp = q
-        .get("fp")
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .unwrap_or_else(|| "chrome".into());
+    let fp = normalize_utls_fp(q.get("fp"));
     let mut tls = json!({
         "enabled": true,
         "server_name": sni,
@@ -426,8 +460,8 @@ fn tls_settings(q: &HashMap<String, String>, host: &str, reality: bool) -> Value
     if reality {
         tls["reality"] = json!({
             "enabled": true,
-            "public_key": q.get("pbk").cloned().unwrap_or_default(),
-            "short_id": q.get("sid").cloned().unwrap_or_default()
+            "public_key": q.get("pbk").map(|s| s.trim().to_string()).unwrap_or_default(),
+            "short_id": q.get("sid").map(|s| s.trim().to_string()).unwrap_or_default()
         });
     }
     tls
@@ -466,8 +500,10 @@ fn parse_vless(link: &str) -> Result<Server> {
         "uuid": uuid,
         "packet_encoding": "xudp",
     });
-    if let Some(flow) = q.get("flow").filter(|f| !f.is_empty()) {
-        ob["flow"] = json!(flow);
+    if net == "tcp" || net.is_empty() {
+        if let Some(flow) = q.get("flow").map(|f| f.trim()).filter(|f| !f.is_empty()) {
+            ob["flow"] = json!(flow);
+        }
     }
     if let Some(t) = transport(&net, &q) {
         ob["transport"] = t;
@@ -701,6 +737,21 @@ fn parse_hysteria2(link: &str) -> Result<Server> {
         };
         if let Some(pass) = q.get("obfs-password").filter(|s| !s.is_empty()) {
             ob["obfs"] = json!({ "type": kind, "password": pass });
+        }
+    }
+    if let Some(mport) = q
+        .get("mport")
+        .or_else(|| q.get("ports"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        let ranges: Vec<String> = mport
+            .split(',')
+            .map(|part| part.trim().replace('-', ":"))
+            .filter(|part| part.contains(':'))
+            .collect();
+        if !ranges.is_empty() {
+            ob["server_ports"] = json!(ranges);
         }
     }
     if let Some(up) = q.get("upmbps").and_then(|s| s.parse::<f64>().ok()) {

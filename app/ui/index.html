@@ -15,7 +15,6 @@
     }catch(e){}
   })();
 </script>
-<link rel="stylesheet" href="flags.css">
 <style>
   :root{
     color-scheme:dark;
@@ -535,6 +534,7 @@
   .swatch{transition:transform .12s ease,box-shadow .16s ease}
 
   .tbl-row{transition:background-color .14s ease}
+  .tbl-row{contain:layout style}
   .tbl-row .flag{transition:transform .18s cubic-bezier(.2,.7,.2,1)}
   .tbl-row:hover .flag{transform:scale(1.05)}
   [data-state="on"] .pill .dot{animation:breathe 2.6s ease-in-out infinite}
@@ -732,6 +732,7 @@
               <input class="field" id="srvSearch" placeholder="Поиск сервера…">
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn sm" id="autoFastestBtn" title="Найти и подключить самый быстрый живой сервер">Авто</button>
               <button class="btn sm" id="pingAll">Пинг</button>
               <button class="btn sm" id="sortPing" title="Сортировать серверы по пингу">Сортировка: пинг</button>
               <button class="btn sm" id="aiFilter" title="Показать только серверы, где работают Claude и Gemini">ИИ</button>
@@ -831,7 +832,7 @@
             <h1>Настройки</h1>
             <p class="sub">Внешний вид, ядро и поведение клиента</p>
           </div>
-          <span class="pill" id="verPill">v0.1.7 · sing-box</span>
+          <span class="pill" id="verPill">v0.1.8 · sing-box</span>
         </div>
 
         <div class="settings-grid">
@@ -1060,7 +1061,7 @@
   <div class="modal-back" id="updateModal" hidden>
     <div class="modal" role="dialog" aria-modal="true">
       <h3>Доступно обновление</h3>
-      <p class="m-sub">SideStep <b id="updVersion">v0.1.8</b> · сейчас <span id="updCurrent">v0.1.7</span></p>
+      <p class="m-sub">SideStep <b id="updVersion">v0.1.9</b> · сейчас <span id="updCurrent">v0.1.8</span></p>
       <div class="m-body">
         <div class="set-row" style="padding:0">
           <div class="sl"><b>Источник</b><span id="updSource">GitHub · sidestep</span></div>

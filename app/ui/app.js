@@ -316,17 +316,24 @@ function codeFromFlag(str){
 
 function countryCode(s){
   if (!s) return null;
+  if (s._cc !== undefined) return s._cc;
   let code = codeFromFlag(s.name) || codeFromFlag(s.country);
-  if (code) return code;
-  const hay = ((s.country || '') + ' ' + (s.name || '') + ' ' + (s.city || '')).toLowerCase();
-  for (const [word, cc] of Object.entries(NAME_TO_CODE)){
-    if (hay.includes(word)) return cc;
+  if (!code){
+    const hay = ((s.country || '') + ' ' + (s.name || '') + ' ' + (s.city || '')).toLowerCase();
+    for (const [word, cc] of Object.entries(NAME_TO_CODE)){
+      if (hay.includes(word)){ code = cc; break; }
+    }
   }
-  const m = String(s.code || '').toUpperCase().match(/^[A-Z]{2}$/);
-  if (m && CODES.has(m[0])) return m[0];
-  const m2 = String(s.name || '').match(/^([A-Z]{2})\b/);
-  if (m2 && CODES.has(m2[1])) return m2[1];
-  return null;
+  if (!code){
+    const m = String(s.code || '').toUpperCase().match(/^[A-Z]{2}$/);
+    if (m && CODES.has(m[0])) code = m[0];
+  }
+  if (!code){
+    const m2 = String(s.name || '').match(/^([A-Z]{2})\b/);
+    if (m2 && CODES.has(m2[1])) code = m2[1];
+  }
+  s._cc = code || null;
+  return s._cc;
 }
 
 function flagHtml(s, cls, id){
@@ -334,7 +341,7 @@ function flagHtml(s, cls, id){
   const idAttr = id ? ' id="' + id + '"' : '';
   if (!code) return `<span class="flag ${cls || ''} xx"${idAttr}>?</span>`;
   const lc = code.toLowerCase();
-  return `<span class="flag ${cls || ''}"${idAttr}><i style="background-image:var(--flag-${lc})"></i></span>`;
+  return `<span class="flag ${cls || ''}"${idAttr}><i style="background-image:url('flags/${lc}.svg')"></i></span>`;
 }
 
 function cleanName(name){
@@ -342,20 +349,40 @@ function cleanName(name){
 }
 
 function protoShort(s){
-  const ob = s.outbound || {};
+  if (s && s._proto) return s._proto;
+  const ob = (s && s.outbound) || {};
   const tls = ob.tls || {};
-  if (s.protocol === 'Hysteria2') return 'HY2';
-  if (s.protocol === 'Shadowsocks') return 'SS';
-  let extra = '';
-  if (tls.enabled) extra = tls.reality && tls.reality.enabled ? ' Reality' : ' TLS';
-  return s.protocol + extra;
+  let res;
+  if (s.protocol === 'Hysteria2') res = 'HY2';
+  else if (s.protocol === 'Shadowsocks') res = 'SS';
+  else {
+    let extra = '';
+    if (tls.enabled) extra = tls.reality && tls.reality.enabled ? ' Reality' : ' TLS';
+    res = s.protocol + extra;
+  }
+  if (s) s._proto = res;
+  return res;
+}
+
+function ensureServerMeta(s){
+  if (!s) return;
+  if (s._metaLink === s.link) return;
+  s._metaLink = s.link;
+  s._cc = undefined;
+  s._proto = undefined;
+  const cc = countryCode(s) || '';
+  s._cleanCountry = cleanName(s.country && s.country !== 'Сервер' ? s.country : s.name) || s.host;
+  s._cleanRowName = cleanName(s.country || s.name) || s.host;
+  s._cleanCity = s.city && s.city !== s.protocol ? cleanName(s.city) : '';
+  s._title = s._cleanCity ? (s._cleanCountry + ', ' + s._cleanCity) : s._cleanCountry;
+  const pr = protoShort(s);
+  s._search = (s._cleanRowName + ' ' + s._cleanCity + ' ' + (s.code || '') + ' ' + (s.name || '') + ' ' + (s.host || '') + ' ' + (s.protocol || '') + ' ' + pr + ' ' + cc).toLowerCase();
 }
 
 function serverTitle(s){
   if (!s) return 'Сервер';
-  const country = cleanName(s.country && s.country !== 'Сервер' ? s.country : s.name) || s.host;
-  const city = s.city && s.city !== s.protocol ? cleanName(s.city) : '';
-  return city ? country + ', ' + city : country;
+  ensureServerMeta(s);
+  return s._title;
 }
 
 function currentServer(){
@@ -451,6 +478,23 @@ async function demoApi(cmd, a){
       const ms = 18 + Math.floor(Math.random() * 90);
       if (s) s.ping = ms;
       return ms;
+    }
+    case 'ping_servers': {
+      await sleep(320);
+      return (a.ids || []).map(id => {
+        const s = S.servers.find(x => x.id === id);
+        const ms = 18 + Math.floor(Math.random() * 90);
+        if (s) s.ping = ms;
+        return { id, ping: ms };
+      });
+    }
+    case 'connect_fastest': {
+      await sleep(750);
+      const pick = S.servers[0];
+      if (!pick) throw new Error('Список серверов пуст');
+      pick.ping = 24;
+      S.connection = { state: 'on', serverId: pick.id, since: Date.now(), down: 0, up: 0, error: null };
+      return clone(S.connection);
     }
     case 'add_rule': {
       const r = {
@@ -575,9 +619,9 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.7 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.8 · ' + coreLabel;
   const ac = $('#aboutCore');
-  $('#aboutCore').textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
+  if (ac) ac.textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
   if (updSource) updSource.textContent = UPDATER_LABEL;
 }
@@ -695,7 +739,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.7 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.8 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -717,7 +761,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.7';
+  $('#updCurrent').textContent = 'v0.1.8';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -840,33 +884,46 @@ function renderConnection(conn){
   sendTrafficState();
 }
 
+let trafficZeroed = false;
+const downRef = { v: '' }, upRef = { v: '' };
+
+function setStatHtml(id, html, prevRef){
+  if (prevRef.v === html) return;
+  prevRef.v = html;
+  const el = $(id);
+  if (el) el.innerHTML = html;
+}
+
 function resetTraffic(){
   speeds = { down: 0, up: 0 };
   prevTraffic = { down: 0, up: 0, at: 0 };
+  if (trafficZeroed) return;
+  trafficZeroed = true;
   chartHistory = new Array(34).fill(0);
-  $('#statDown').innerHTML = '0.0<small>Мбит/с</small>';
-  $('#statUp').innerHTML = '0.0<small>Мбит/с</small>';
-  $('#statTime').textContent = '00:00';
+  setStatHtml('#statDown', '0.0<small>Мбит/с</small>', downRef);
+  setStatHtml('#statUp', '0.0<small>Мбит/с</small>', upRef);
+  const stEl = $('#statTime');
+  if (stEl && stEl.textContent !== '00:00') stEl.textContent = '00:00';
   drawSpark();
 }
 
 function updateTraffic(conn){
   const now = Date.now();
-  if (conn.state === 'on'){
-    if (prevTraffic.at && conn.down >= prevTraffic.down && conn.up >= prevTraffic.up){
-      const dt = Math.max(0.25, (now - prevTraffic.at) / 1000);
-      speeds.down = (conn.down - prevTraffic.down) * 8 / 1e6 / dt;
-      speeds.up = (conn.up - prevTraffic.up) * 8 / 1e6 / dt;
-    } else {
-      speeds = { down: 0, up: 0 };
-    }
-    prevTraffic = { down: conn.down, up: conn.up, at: now };
+  if (conn.state !== 'on'){
+    resetTraffic();
+    return;
+  }
+  trafficZeroed = false;
+  if (prevTraffic.at && conn.down >= prevTraffic.down && conn.up >= prevTraffic.up){
+    const dt = Math.max(0.25, (now - prevTraffic.at) / 1000);
+    speeds.down = (conn.down - prevTraffic.down) * 8 / 1e6 / dt;
+    speeds.up = (conn.up - prevTraffic.up) * 8 / 1e6 / dt;
   } else {
     speeds = { down: 0, up: 0 };
-    prevTraffic = { down: 0, up: 0, at: 0 };
   }
-  $('#statDown').innerHTML = speeds.down.toFixed(1) + '<small>Мбит/с</small>';
-  $('#statUp').innerHTML = speeds.up.toFixed(1) + '<small>Мбит/с</small>';
+  prevTraffic = { down: conn.down, up: conn.up, at: now };
+  setStatHtml('#statDown', speeds.down.toFixed(1) + '<small>Мбит/с</small>', downRef);
+  setStatHtml('#statUp', speeds.up.toFixed(1) + '<small>Мбит/с</small>', upRef);
   chartHistory.push(Math.max(0, speeds.down));
   chartHistory.shift();
   if (!document.hidden){
@@ -894,8 +951,18 @@ async function doConnect(id){
   renderConnection(S.connection);
   try {
     const conn = await api('connect', { id });
+    const finalId = conn.serverId || id;
+    if (finalId !== id) selectedId = finalId;
     renderConnection(conn);
-    toast('Подключено: ' + serverTitle(S.servers.find(s => s.id === id)));
+    const connectedSrv = S.servers.find(s => s.id === finalId);
+    toast('Подключено: ' + serverTitle(connectedSrv));
+    setTimeout(async () => {
+      if (S.connection.state !== 'on' || S.connection.serverId !== finalId) return;
+      const ms = await pingServer(finalId, true);
+      if (ms == null && S.connection.state === 'on' && S.connection.serverId === finalId){
+        toast('Туннель поднят, но сервер не отвечает — нажми «Авто» или выбери другой');
+      }
+    }, 600);
   } catch (e){
     const msg = errText(e);
     S.connection = { state: 'error', serverId: id, since: null, down: 0, up: 0, error: msg };
@@ -992,7 +1059,9 @@ async function poll(){
     updateTraffic(conn);
     renderConnection(conn);
     if (!document.hidden && conn.state === 'on' && conn.since){
-      $('#statTime').textContent = fmtTime((Date.now() - conn.since) / 1000);
+      const tStr = fmtTime((Date.now() - conn.since) / 1000);
+      const stEl = $('#statTime');
+      if (stEl && stEl.textContent !== tStr) stEl.textContent = tStr;
     }
   } catch (_) {
     /* core not ready or app closing — keep last state */
@@ -1000,12 +1069,6 @@ async function poll(){
     polling = false;
   }
 }
-
-setInterval(() => {
-  if (!document.hidden && S.connection.state === 'on' && S.connection.since){
-    $('#statTime').textContent = fmtTime((Date.now() - S.connection.since) / 1000);
-  }
-}, 1000);
 
 /* ---------------- traffic window ---------------- */
 let trafficOpened = false;
@@ -1047,13 +1110,15 @@ if (srvSearchEl){
 }
 function filteredServers(){
   const q = query.trim().toLowerCase();
-  const items = S.servers.filter(s => {
-    if (onlyFav && !s.favorite) return false;
-    if (aiOnly && !s.ai) return false;
-    if (!q) return true;
-    return [s.country, s.city, s.code, s.name, s.host, s.protocol, countryCode(s) || '']
-      .join(' ').toLowerCase().includes(q);
-  });
+  const items = [];
+  for (let i = 0; i < S.servers.length; i++){
+    const s = S.servers[i];
+    if (onlyFav && !s.favorite) continue;
+    if (aiOnly && !s.ai) continue;
+    ensureServerMeta(s);
+    if (q && !s._search.includes(q)) continue;
+    items.push(s);
+  }
   if (sortByPing){
     items.sort((a, b) => {
       if (a.ping == null && b.ping == null) return 0;
@@ -1066,14 +1131,15 @@ function filteredServers(){
 }
 
 function rowHtml(s, cur){
+  ensureServerMeta(s);
   const live = S.connection.state === 'on' && S.connection.serverId === s.id;
   const pv = s.ping == null ? '<span class="pg" style="color:var(--dim)">—</span>'
-    : `<span class="pg ${s.ping < 50 ? 'g' : s.ping < 100 ? 'y' : 'r'}">${s.ping} мс</span>`;
-  const name = cleanName(s.country || s.name) || s.host;
-  return `<div class="tbl-row ${cur && s.id === cur.id ? 'sel' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0" title="Подключиться: ${esc(serverTitle(s))}">
+    : `<span class="pg ${s.ping < 80 ? 'g' : s.ping < 180 ? 'y' : 'r'}">${s.ping} мс</span>`;
+  const name = s._cleanRowName;
+  return `<div class="tbl-row ${cur && s.id === cur.id ? 'sel' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0" title="Подключиться: ${esc(s._title)}">
     ${flagHtml(s)}
-    <span class="nm"><b>${esc(name)}${s.ai ? ' <span class="ai-badge">' + esc(s.ai) + '</span>' : ''}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(cleanName(s.city && s.city !== s.protocol ? s.city : '')) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
-    <span class="pr">${esc(protoShort(s))}</span>
+    <span class="nm"><b>${esc(name)}${s.ai ? ' <span class="ai-badge">' + esc(s.ai) + '</span>' : ''}${s.favorite ? ' <span style="color:var(--warn);font-size:9px">★</span>' : ''}${live ? '<span class="live"></span>' : ''}</b><em>${esc(s._cleanCity) || esc(s.host)} · ${esc(s.host)}:${s.port}</em></span>
+    <span class="pr">${esc(s._proto)}</span>
     ${pv}
     <span class="st ${s.favorite ? 'on' : ''}" data-fav="${esc(s.id)}" title="${s.favorite ? 'Убрать из избранного' : 'В избранное'}">★</span>
     <span class="tools"><button class="del" data-del="${esc(s.id)}" title="Удалить">×</button></span>
@@ -1205,23 +1271,101 @@ async function pingServer(id, silent){
     updateHeroServer();
     return ms;
   } catch (e){
+    const s = S.servers.find(x => x.id === id);
+    if (s) s.ping = null;
+    renderServers();
+    updateHeroServer();
     if (!silent) toast('Сервер не ответил');
     return null;
   }
 }
 
+let pingingAll = false;
+let cancelPingAll = false;
+
 async function pingAll(silent){
   if (!S.servers.length) return;
-  if (!silent) toast('Проверяем ' + S.servers.length + ' ' + plural(S.servers.length, 'сервер', 'сервера', 'серверов') + '…');
-  // Small batches keep the tunnel and the UI responsive with hundreds of servers.
-  const batch = 8;
-  for (let i = 0; i < S.servers.length; i += batch){
-    const slice = S.servers.slice(i, i + batch);
-    await Promise.all(slice.map(s => pingServer(s.id, true)));
-    renderServers();
+  const btn = $('#pingAll');
+  if (pingingAll){
+    cancelPingAll = true;
+    return;
   }
-  if (!silent) toast('Пинг обновлён для всех серверов');
+  pingingAll = true;
+  cancelPingAll = false;
+  const total = S.servers.length;
+  if (!silent) toast('Реальная проверка ' + total + ' ' + plural(total, 'сервера', 'серверов', 'серверов') + '…');
+  const byId = new Map(S.servers.map(s => [s.id, s]));
+  const batchSize = 36;
+  let done = 0;
+  try {
+    for (let i = 0; i < S.servers.length; i += batchSize){
+      if (cancelPingAll) break;
+      const slice = S.servers.slice(i, i + batchSize);
+      if (btn) btn.textContent = `Стоп (${done}/${total})`;
+      try {
+        const res = await api('ping_servers', { ids: slice.map(s => s.id) });
+        if (Array.isArray(res)){
+          for (const r of res){
+            const srv = byId.get(r.id);
+            if (srv) srv.ping = r.ping == null ? null : r.ping;
+          }
+        }
+      } catch (_){
+        for (const s of slice) s.ping = null;
+      }
+      done = Math.min(total, i + slice.length);
+      renderServers();
+      updateHeroServer();
+    }
+    if (!silent){
+      const alive = S.servers.filter(s => s.ping != null).length;
+      toast(cancelPingAll
+        ? `Проверка остановлена (${alive} доступно)`
+        : `Готово: доступно ${alive} из ${total}`);
+    }
+  } finally {
+    pingingAll = false;
+    cancelPingAll = false;
+    if (btn) btn.textContent = 'Пинг';
+  }
 }
+
+async function connectFastest(){
+  if (busy) return;
+  if (!S.servers.length){
+    openModal('serverModal');
+    toast('Сначала добавь сервер');
+    return;
+  }
+  const btn = $('#autoFastestBtn');
+  busy = true;
+  if (btn){ btn.disabled = true; btn.textContent = 'Авто…'; }
+  S.connection = { ...S.connection, state: 'connecting', error: null };
+  renderConnection(S.connection);
+  toast('Ищем самый быстрый рабочий сервер…');
+  try {
+    const conn = await api('connect_fastest');
+    try {
+      const snap = await api('get_state');
+      if (snap && Array.isArray(snap.servers)) S.servers = snap.servers;
+    } catch (_) {}
+    if (conn && conn.serverId) selectedId = conn.serverId;
+    renderServers();
+    renderConnection(conn);
+    const srv = S.servers.find(s => s.id === conn.serverId);
+    toast('Автоподбор: ' + serverTitle(srv) + (srv && srv.ping ? ' (' + srv.ping + ' мс)' : ''));
+  } catch (e){
+    S.connection = { state: 'off', serverId: selectedId, since: null, down: 0, up: 0, error: null };
+    renderConnection(S.connection);
+    toast(errText(e));
+  } finally {
+    busy = false;
+    if (btn){ btn.disabled = false; btn.textContent = 'Авто'; }
+  }
+}
+
+const autoFastestEl = $('#autoFastestBtn');
+if (autoFastestEl) autoFastestEl.addEventListener('click', connectFastest);
 
 $('#sortPing').addEventListener('click', () => {
   sortByPing = !sortByPing;
@@ -1774,6 +1918,23 @@ async function boot(){
   resetTraffic();
 
   setInterval(poll, 1000);
+
+  if (TAURI && TAURI.event && TAURI.event.listen){
+    TAURI.event.listen('connection-changed', (ev) => {
+      if (ev && ev.payload) renderConnection(ev.payload);
+    }).catch(() => {});
+    TAURI.event.listen('auto-failover', async (ev) => {
+      const p = (ev && ev.payload) || {};
+      try {
+        const snap = await api('get_state');
+        if (snap && Array.isArray(snap.servers)) S.servers = snap.servers;
+      } catch (_) {}
+      if (p.id) selectedId = p.id;
+      renderServers();
+      updateHeroServer();
+      if (p.label) toast(`Автоподбор: ${p.label} (${p.ping || '—'} мс)`);
+    }).catch(() => {});
+  }
 
   if (S.servers.length && S.servers.length <= 50){
     setTimeout(() => pingAll(true), 1400);

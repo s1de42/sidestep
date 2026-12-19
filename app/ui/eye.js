@@ -116,7 +116,7 @@
     const minC = Math.min(acc[0], acc[1], acc[2]);
     accentSat = maxC > 0 ? (maxC - minC) / 255 : 0;
 
-    atlas = document.createElement('canvas');
+    if (!atlas) atlas = document.createElement('canvas');
     atlas.width = NR * cwd;
     atlas.height = MIXES * LEVELS * chd;
     const a = atlas.getContext('2d');
@@ -293,12 +293,6 @@
       active = true;
     }
     if (blinkAt) active = true;
-
-    // 4. Fallback theme/accent watcher
-    if (now - lastStyleCheck > 400){
-      lastStyleCheck = now;
-      if (buildAtlas()) active = true;
-    }
     return active;
   }
 
@@ -371,9 +365,11 @@
     const c1x = pcx - Rp * 0.38 - gazeX * Rp * 0.14;
     const c1y = pcy - Rp * 0.32 - gazeY * Rp * 0.12;
     const c1r = Rp * 0.26;
+    const c1MaxSq = (c1r * 1.6) * (c1r * 1.6);
     const c2x = pcx + Rp * 0.36 - gazeX * Rp * 0.12;
     const c2y = pcy + Rp * 0.34 - gazeY * Rp * 0.10;
     const c2r = Rp * 0.16;
+    const c2MaxSq = (c2r * 1.7) * (c2r * 1.7);
 
     const aaSpan = ch * 0.72;
     const lashThick = ch * (1.15 + 0.35 * eo);
@@ -471,8 +467,9 @@
             // Pupil distance with slight anterior-chamber offset
             const pdx = (px - pcx), pdy = (py - pcy);
             const palong = pdx * gCos + pdy * gSin;
-            const pperp = -pdx * gSin + pdx * 0 + pdy * gCos;
-            const dp = Math.hypot(palong * foreshorten, pperp);
+            const pperp = -pdx * gSin + pdy * gCos;
+            const paf = palong * foreshorten;
+            const dp = Math.sqrt(paf * paf + pperp * pperp);
 
             // Smooth sclera -> outer dark limbal ring transition
             const irisMask = 1 - smoothstep(R * 0.965, R * 1.025, d);
@@ -531,17 +528,21 @@
             eyeBr *= (1 - pupilMask);
             eyeMix *= (1 - pupilMask);
 
-            // Soft round corneal catchlights gliding over pupil/iris
-            const dc1 = Math.hypot(px - c1x, py - c1y);
-            if (dc1 < c1r * 1.6){
+            // Soft round corneal catchlights gliding over pupil/iris (squared-distance early reject)
+            const dc1x = px - c1x, dc1y = py - c1y;
+            const dc1Sq = dc1x * dc1x + dc1y * dc1y;
+            if (dc1Sq < c1MaxSq){
+              const dc1 = Math.sqrt(dc1Sq);
               const gl1 = 1 - smoothstep(0, c1r * 1.45, dc1);
               const core1 = 1 - smoothstep(0, c1r * 0.65, dc1);
               const hl = gl1 * 0.55 + core1 * 0.45;
               eyeBr = Math.min(1, eyeBr + hl * 0.96);
               eyeMix *= (1 - hl);
             }
-            const dc2 = Math.hypot(px - c2x, py - c2y);
-            if (dc2 < c2r * 1.7){
+            const dc2x = px - c2x, dc2y = py - c2y;
+            const dc2Sq = dc2x * dc2x + dc2y * dc2y;
+            if (dc2Sq < c2MaxSq){
+              const dc2 = Math.sqrt(dc2Sq);
               const gl2 = 1 - smoothstep(0, c2r * 1.5, dc2);
               eyeBr = Math.min(1, eyeBr + gl2 * 0.82);
               eyeMix *= (1 - gl2);

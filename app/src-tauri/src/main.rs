@@ -93,20 +93,74 @@ fn server_label(server: &Server) -> String {
 }
 
 fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    const MAX_TRAY_SERVERS: usize = 30;
     let state = app.state::<AppState>();
     let conn = state.conn.lock().unwrap().clone();
-    let servers = state.servers.lock().unwrap().clone();
-    let settings = state.settings.lock().unwrap().clone();
+    let last_srv = state.settings.lock().unwrap().last_server.clone();
 
     let connected = conn.state == "on" || conn.state == "connecting";
-    let current = conn
-        .server_id
-        .clone()
-        .or_else(|| settings.last_server.clone());
-    let current_name = current
-        .as_ref()
-        .and_then(|id| servers.iter().find(|s| &s.id == id))
-        .map(server_label);
+    let current = conn.server_id.clone().or(last_srv);
+
+    // Extract only lightweight metadata under lock (avoids cloning 700+ full JSON outbounds)
+    let (total_servers, current_name, tray_entries) = {
+        let servers = state.servers.lock().unwrap();
+        let cur_name = current
+            .as_ref()
+            .and_then(|id| servers.iter().find(|s| &s.id == id))
+            .map(server_label);
+
+        let mut picked_indices: Vec<usize> = Vec::with_capacity(MAX_TRAY_SERVERS);
+        if let Some(cid) = current.as_deref() {
+            if let Some(idx) = servers.iter().position(|s| s.id == cid) {
+                picked_indices.push(idx);
+            }
+        }
+        for (idx, s) in servers.iter().enumerate() {
+            if picked_indices.len() >= MAX_TRAY_SERVERS {
+                break;
+            }
+            if s.favorite && !picked_indices.contains(&idx) {
+                picked_indices.push(idx);
+            }
+        }
+        // Next prefer servers with known good real ping
+        let mut by_ping: Vec<(usize, u32)> = servers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.ping.map(|p| (i, p)))
+            .collect();
+        by_ping.sort_by_key(|&(_, p)| p);
+        for (idx, _) in by_ping {
+            if picked_indices.len() >= MAX_TRAY_SERVERS {
+                break;
+            }
+            if !picked_indices.contains(&idx) {
+                picked_indices.push(idx);
+            }
+        }
+        for idx in 0..servers.len() {
+            if picked_indices.len() >= MAX_TRAY_SERVERS {
+                break;
+            }
+            if !picked_indices.contains(&idx) {
+                picked_indices.push(idx);
+            }
+        }
+
+        let entries: Vec<(String, String)> = picked_indices
+            .into_iter()
+            .map(|i| {
+                let s = &servers[i];
+                let lbl = match s.ping {
+                    Some(ms) => format!("{} ({ms} мс)", server_label(s)),
+                    None => server_label(s),
+                };
+                (s.id.clone(), lbl)
+            })
+            .collect();
+        (servers.len(), cur_name, entries)
+    };
+
     let status_text = if connected {
         match current_name {
             Some(name) => format!("Подключено: {name}"),
@@ -130,13 +184,20 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
+    let auto_item = MenuItem::with_id(
+        app,
+        "auto-fastest",
+        "Автоподбор живого сервера",
+        total_servers > 0,
+        None::<&str>,
+    )?;
     let open = MenuItem::with_id(app, "open", "Открыть SideStep", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
 
     let server_menu = Submenu::new(app, "Сервер", true)?;
-    if servers.is_empty() {
+    if tray_entries.is_empty() {
         let empty = MenuItem::with_id(
             app,
             "no-servers",
@@ -146,23 +207,35 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         )?;
         server_menu.append(&empty)?;
     } else {
-        for server in &servers {
-            let checked = current.as_deref() == Some(server.id.as_str());
+        for (sid, lbl) in &tray_entries {
+            let checked = current.as_deref() == Some(sid.as_str());
             let item = CheckMenuItem::with_id(
                 app,
-                format!("srv:{}", server.id),
-                server_label(server),
+                format!("srv:{sid}"),
+                lbl,
                 true,
                 checked,
                 None::<&str>,
             )?;
             server_menu.append(&item)?;
         }
+        if total_servers > tray_entries.len() {
+            let sep_more = PredefinedMenuItem::separator(app)?;
+            let more = MenuItem::with_id(
+                app,
+                "open",
+                format!("Все серверы ({total_servers}) — открыть окно…"),
+                true,
+                None::<&str>,
+            )?;
+            server_menu.append(&sep_more)?;
+            server_menu.append(&more)?;
+        }
     }
 
     Menu::with_items(
         app,
-        &[&status, &sep1, &toggle, &server_menu, &sep2, &open, &quit],
+        &[&status, &sep1, &toggle, &auto_item, &server_menu, &sep2, &open, &quit],
     )
 }
 
@@ -299,7 +372,7 @@ fn add_server(
         return Ok(existing.clone());
     }
     servers.push(server.clone());
-    store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
+    store::write_json_compact(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
     drop(servers);
     rebuild_tray(&app);
     Ok(server)
@@ -332,7 +405,7 @@ async fn import_subscription(
                 Err(err) => errors.push(format!("{err:#}")),
             }
         }
-        store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
+        store::write_json_compact(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
     }
     if !added.is_empty() && !sub_url.is_empty() {
         let mut settings = state.settings.lock().unwrap();
@@ -411,7 +484,7 @@ async fn update_subscriptions(
             servers.retain(|s| s.sub_url != url);
             servers.extend(updated_group);
         }
-        store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
+        store::write_json_compact(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
         servers.clone()
     };
     rebuild_tray(&app);
@@ -431,7 +504,7 @@ fn delete_server(
     }
     let mut servers = state.servers.lock().unwrap();
     servers.retain(|s| s.id != id);
-    store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
+    store::write_json_compact(&state.paths.servers, &*servers).map_err(|e| e.to_string())?;
     drop(servers);
     if active {
         let out = {
@@ -451,7 +524,7 @@ fn toggle_favorite(state: State<'_, AppState>, id: String, favorite: bool) -> Re
     if let Some(server) = servers.iter_mut().find(|s| s.id == id) {
         server.favorite = favorite;
     }
-    store::write_json(&state.paths.servers, &*servers).map_err(|e| e.to_string())
+    store::write_json_compact(&state.paths.servers, &*servers).map_err(|e| e.to_string())
 }
 
 async fn start_core(
@@ -529,11 +602,147 @@ async fn start_core(
     Ok(())
 }
 
+/// Returns true when a server entry is a generic subscription "Auto / Fastest"
+/// placeholder (e.g. `🇪🇺 Авто | Самый быстрый`) rather than a specific country node.
+fn is_generic_auto_server(s: &Server) -> bool {
+    let country = s.country.to_lowercase();
+    let name = s.name.to_lowercase();
+    let has_auto = country.contains("авто") || country.trim() == "auto" || name.contains("самый быстрый");
+    let specific_country = country.contains("lte ") || country.contains('-') || country.contains("итали")
+        || country.contains("герман") || country.contains("нидерланд") || country.contains("эстон")
+        || country.contains("финлянд") || country.contains("латви") || country.contains("швеци")
+        || country.contains("польш") || country.contains("франц") || country.contains("сша");
+    has_auto && !specific_country
+}
+
+/// Build up to 2 rounds of diverse candidate servers across Favorites, known-fast nodes,
+/// Hysteria2, and distinct VLESS SNI domains (`rtbcdn.ru`, `x5.ru`, etc.) so DPI blocks
+/// on one SNI domain never starve auto-selection.
+fn select_diverse_candidates(servers: &[Server], exclude_id: Option<&str>) -> Vec<Vec<Server>> {
+    let valid: Vec<&Server> = servers
+        .iter()
+        .filter(|s| {
+            exclude_id != Some(s.id.as_str())
+                && !s.name.contains("⬇️")
+                && !is_generic_auto_server(s)
+        })
+        .collect();
+
+    let mut picked_ids = std::collections::HashSet::<String>::new();
+    let mut ordered: Vec<Server> = Vec::with_capacity(48);
+
+    let mut push_unique = |s: &Server, out: &mut Vec<Server>| {
+        if picked_ids.insert(s.id.clone()) {
+            out.push((*s).clone());
+        }
+    };
+
+    // 1. Favorites first
+    for s in valid.iter().filter(|s| s.favorite).take(6) {
+        push_unique(s, &mut ordered);
+    }
+    // 2. Previously verified fast servers (ping > 15ms avoids old fake 4ms TUN pings)
+    let mut known: Vec<&&Server> = valid
+        .iter()
+        .filter(|s| matches!(s.ping, Some(p) if p >= 12 && p < 450))
+        .collect();
+    known.sort_by_key(|s| s.ping.unwrap_or(9999));
+    for s in known.into_iter().take(6) {
+        push_unique(s, &mut ordered);
+    }
+    // 3. Hysteria2 spread (immune to TCP TLS SNI blocks)
+    let hy2: Vec<&&Server> = valid.iter().filter(|s| s.protocol == "Hysteria2").collect();
+    if !hy2.is_empty() {
+        let step = (hy2.len() / 8).max(1);
+        for s in hy2.iter().step_by(step).take(10) {
+            push_unique(s, &mut ordered);
+        }
+    }
+    // 4. VLESS non-ttvnw SNIs (LTE Auto / rtbcdn / x5 / other)
+    let vless_alt: Vec<&&Server> = valid
+        .iter()
+        .filter(|s| s.protocol == "VLESS" && !s.link.contains("ttvnw.net"))
+        .collect();
+    if !vless_alt.is_empty() {
+        let step = (vless_alt.len() / 8).max(1);
+        for s in vless_alt.iter().step_by(step).take(10) {
+            push_unique(s, &mut ordered);
+        }
+    }
+    // 5. Remaining VLESS / Trojan / VMess / SS spread
+    let step = (valid.len() / 16).max(1);
+    for s in valid.iter().step_by(step) {
+        if ordered.len() >= 48 {
+            break;
+        }
+        push_unique(s, &mut ordered);
+    }
+
+    ordered.chunks(24).map(|c| c.to_vec()).collect()
+}
+
+async fn find_fastest_working_server(
+    state: &AppState,
+    exclude_id: Option<&str>,
+) -> Result<(Server, u32), String> {
+    let (rounds, core_exe, runtime_dir, ipv6) = {
+        let servers = state.servers.lock().unwrap();
+        if servers.is_empty() {
+            return Err("Список серверов пуст".into());
+        }
+        let ipv6 = state.settings.lock().unwrap().ipv6;
+        (
+            select_diverse_candidates(&servers, exclude_id),
+            state.paths.core_exe.clone(),
+            state.paths.runtime.clone(),
+            ipv6,
+        )
+    };
+
+    for batch in rounds {
+        if batch.is_empty() {
+            continue;
+        }
+        let map = core::probe_servers_batch(&core_exe, &runtime_dir, &batch, ipv6, 2800)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+
+        let mut best: Option<(Server, u32)> = None;
+        {
+            let mut servers = state.servers.lock().unwrap();
+            for (id, ms_opt) in &map {
+                if let Some(srv) = servers.iter_mut().find(|s| &s.id == id) {
+                    srv.ping = *ms_opt;
+                    if let Some(ms) = *ms_opt {
+                        if best.as_ref().map(|(_, b)| ms < *b).unwrap_or(true) {
+                            best = Some((srv.clone(), ms));
+                        }
+                    }
+                }
+            }
+            let _ = store::write_json_compact(&state.paths.servers, &*servers);
+        }
+        if let Some(winner) = best {
+            return Ok(winner);
+        }
+    }
+    Err("Не найден ни один отвечающий сервер — обновите подписку или проверьте сеть".into())
+}
+
 async fn connect_impl(
     app: &tauri::AppHandle,
     state: &AppState,
     id: &str,
 ) -> Result<Connection, String> {
+    let is_auto = state
+        .servers
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|s| s.id == id)
+        .map(is_generic_auto_server)
+        .unwrap_or(false);
+
     if let Err(err) = start_core(app, state, id).await {
         stop_process(state);
         disable_proxy(state);
@@ -547,7 +756,80 @@ async fn connect_impl(
         let _ = app.emit("connection-changed", out);
         return Err(message);
     }
+
+    // When the user picks a generic "Авто | Самый быстрый" entry, verify the tunnel
+    // immediately and auto-failover to the fastest genuinely live server if blocked!
+    if is_auto {
+        if let Some(ms) = core::clash_proxy_delay(19090, "proxy", 2500).await {
+            let mut servers = state.servers.lock().unwrap();
+            if let Some(srv) = servers.iter_mut().find(|s| s.id == id) {
+                srv.ping = Some(ms);
+            }
+            let _ = store::write_json_compact(&state.paths.servers, &*servers);
+        } else {
+            {
+                let mut servers = state.servers.lock().unwrap();
+                if let Some(srv) = servers.iter_mut().find(|s| s.id == id) {
+                    srv.ping = None;
+                }
+            }
+            if let Ok((best_srv, best_ms)) = find_fastest_working_server(state, Some(id)).await {
+                if start_core(app, state, &best_srv.id).await.is_ok() {
+                    let _ = app.emit(
+                        "auto-failover",
+                        serde_json::json!({
+                            "id": best_srv.id,
+                            "label": server_label(&best_srv),
+                            "ping": best_ms
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
     Ok(state.conn.lock().unwrap().clone())
+}
+
+#[tauri::command]
+async fn connect_fastest(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Connection, String> {
+    {
+        let mut conn = state.conn.lock().unwrap();
+        conn.state = "connecting".into();
+        conn.error = None;
+        let _ = app.emit("connection-changed", conn.clone());
+    }
+    match find_fastest_working_server(&state, None).await {
+        Ok((best_srv, best_ms)) => {
+            let res = connect_impl(&app, &state, &best_srv.id).await;
+            if res.is_ok() {
+                let _ = app.emit(
+                    "auto-failover",
+                    serde_json::json!({
+                        "id": best_srv.id,
+                        "label": server_label(&best_srv),
+                        "ping": best_ms
+                    }),
+                );
+            }
+            rebuild_tray(&app);
+            res
+        }
+        Err(err) => {
+            let out = {
+                let mut conn = state.conn.lock().unwrap();
+                conn.state = "off".into();
+                conn.error = None;
+                conn.clone()
+            };
+            let _ = app.emit("connection-changed", out);
+            rebuild_tray(&app);
+            Err(err)
+        }
+    }
 }
 
 fn disconnect_impl(app: &tauri::AppHandle, state: &AppState) -> Connection {
@@ -641,32 +923,119 @@ async fn status(
 
 #[tauri::command]
 async fn ping_server(state: State<'_, AppState>, id: String) -> Result<u32, String> {
-    let (host, port) = {
+    let (server_clone, is_active, core_exe, runtime_dir, ipv6) = {
         let servers = state.servers.lock().unwrap();
         let server = servers
             .iter()
             .find(|s| s.id == id)
+            .cloned()
             .ok_or_else(|| "Сервер не найден".to_string())?;
-        (server.host.clone(), server.port)
+        let (active_id, conn_on) = {
+            let c = state.conn.lock().unwrap();
+            (c.server_id.clone(), c.state == "on")
+        };
+        let running = state.child.lock().unwrap().is_some();
+        let ipv6 = state.settings.lock().unwrap().ipv6;
+        (
+            server,
+            running && conn_on && active_id.as_deref() == Some(id.as_str()),
+            state.paths.core_exe.clone(),
+            state.paths.runtime.clone(),
+            ipv6,
+        )
     };
-    let started = std::time::Instant::now();
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        tokio::net::TcpStream::connect((host.as_str(), port)),
-    )
-    .await;
-    match result {
-        Ok(Ok(_)) => {
-            let ms = started.elapsed().as_millis() as u32;
-            let mut servers = state.servers.lock().unwrap();
-            if let Some(server) = servers.iter_mut().find(|s| s.id == id) {
-                server.ping = Some(ms);
-            }
-            let _ = store::write_json(&state.paths.servers, &*servers);
-            Ok(ms)
+
+    let ms_opt: Option<u32> = if is_active {
+        core::clash_proxy_delay(19090, "proxy", 3200).await
+    } else {
+        core::probe_servers_batch(&core_exe, &runtime_dir, &[server_clone], ipv6, 3000)
+            .await
+            .ok()
+            .and_then(|m| m.get(&id).copied().flatten())
+    };
+
+    {
+        let mut servers = state.servers.lock().unwrap();
+        if let Some(server) = servers.iter_mut().find(|s| s.id == id) {
+            server.ping = ms_opt;
         }
-        _ => Err("Сервер не ответил".into()),
+        let _ = store::write_json_compact(&state.paths.servers, &*servers);
     }
+
+    ms_opt.ok_or_else(|| "Сервер не ответил".to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct PingResult {
+    pub id: String,
+    pub ping: Option<u32>,
+}
+
+/// Concurrent real-protocol batch ping (VLESS / gRPC / Hysteria2 / VMess / Trojan / SS)
+/// using a single ephemeral `sing-box` probe instance and a single disk write at the end.
+#[tauri::command]
+async fn ping_servers(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<PingResult>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (batch, active_id, core_exe, runtime_dir, ipv6) = {
+        let servers = state.servers.lock().unwrap();
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let batch: Vec<Server> = servers
+            .iter()
+            .filter(|s| id_set.contains(s.id.as_str()))
+            .cloned()
+            .collect();
+        let active = {
+            let c = state.conn.lock().unwrap();
+            if c.state == "on" && state.child.lock().unwrap().is_some() {
+                c.server_id.clone()
+            } else {
+                None
+            }
+        };
+        let ipv6 = state.settings.lock().unwrap().ipv6;
+        (
+            batch,
+            active,
+            state.paths.core_exe.clone(),
+            state.paths.runtime.clone(),
+            ipv6,
+        )
+    };
+
+    let mut map = core::probe_servers_batch(&core_exe, &runtime_dir, &batch, ipv6, 2800)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+
+    // If the currently active server was in this batch, prefer the live tunnel's Clash API check
+    if let Some(aid) = active_id {
+        if map.contains_key(&aid) {
+            if let Some(live_ms) = core::clash_proxy_delay(19090, "proxy", 2800).await {
+                map.insert(aid, Some(live_ms));
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(ids.len());
+    {
+        let mut servers = state.servers.lock().unwrap();
+        for id in &ids {
+            let ms = map.get(id).copied().flatten();
+            if let Some(srv) = servers.iter_mut().find(|s| &s.id == id) {
+                srv.ping = ms;
+            }
+            out.push(PingResult {
+                id: id.clone(),
+                ping: ms,
+            });
+        }
+        let _ = store::write_json_compact(&state.paths.servers, &*servers);
+    }
+    Ok(out)
 }
 
 /// Ask an AI provider's front page. `via_proxy` sends the request through the
@@ -752,7 +1121,7 @@ async fn check_ai(
             };
             server.ai = label.to_string();
         }
-        let _ = store::write_json(&state.paths.servers, &*servers);
+        let _ = store::write_json_compact(&state.paths.servers, &*servers);
     }
     Ok(serde_json::json!({
         "chatgpt": chatgpt,
@@ -1210,7 +1579,18 @@ fn main() {
             let _ = store::write_json(&paths.settings, &settings);
             let _ = sysproxy::clear_stale(settings.port);
             let _ = sysproxy::set_autostart(settings.autostart);
-            let servers: Vec<Server> = store::read_json(&paths.servers);
+            let mut servers: Vec<Server> = store::read_json(&paths.servers);
+            // Clean up legacy <= 8ms fake local TUN-SYN ping values from older versions
+            let mut cleaned_pings = false;
+            for s in &mut servers {
+                if matches!(s.ping, Some(p) if p <= 8) {
+                    s.ping = None;
+                    cleaned_pings = true;
+                }
+            }
+            if cleaned_pings {
+                let _ = store::write_json_compact(&paths.servers, &servers);
+            }
             let rules: Vec<Rule> = {
                 let existing: Vec<Rule> = store::read_json(&paths.rules);
                 if existing.is_empty() {
@@ -1277,6 +1657,42 @@ fn main() {
                     let id = event.id.as_ref().to_string();
                     match id.as_str() {
                         "open" => show_main(app),
+                        "auto-fastest" => {
+                            let app_cl = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let st = app_cl.state::<AppState>();
+                                {
+                                    let mut conn = st.conn.lock().unwrap();
+                                    conn.state = "connecting".into();
+                                    conn.error = None;
+                                    let _ = app_cl.emit("connection-changed", conn.clone());
+                                }
+                                rebuild_tray(&app_cl);
+                                match find_fastest_working_server(&st, None).await {
+                                    Ok((best, best_ms)) => {
+                                        if connect_impl(&app_cl, &st, &best.id).await.is_ok() {
+                                            let _ = app_cl.emit(
+                                                "auto-failover",
+                                                serde_json::json!({
+                                                    "id": best.id,
+                                                    "label": server_label(&best),
+                                                    "ping": best_ms
+                                                }),
+                                            );
+                                        }
+                                    }
+                                    Err(_) => {
+                                        let out = {
+                                            let mut conn = st.conn.lock().unwrap();
+                                            conn.state = "off".into();
+                                            conn.clone()
+                                        };
+                                        let _ = app_cl.emit("connection-changed", out);
+                                    }
+                                }
+                                rebuild_tray(&app_cl);
+                            });
+                        }
                         "quit" => {
                             let state = app.state::<AppState>();
                             stop_process(&state);
@@ -1383,9 +1799,11 @@ fn main() {
             delete_server,
             toggle_favorite,
             connect,
+            connect_fastest,
             disconnect,
             status,
             ping_server,
+            ping_servers,
             set_rule_enabled,
             add_rule,
             delete_rule,
@@ -1408,4 +1826,130 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_generic_auto_detection() {
+        let auto_srv = links::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@179.254.90.70:443?security=reality&sni=test.ttvnw.net&pbk=10rVZPoOUP1TlQviIAsQ_jAROX0fRQxH0C92nq_zGQc&sid=43dcff53#%F0%9F%87%AA%F0%9F%87%BA%20%D0%90%D0%B2%D1%82%D0%BE%20%7C%20%D0%A1%D0%B0%D0%BC%D1%8B%D0%B9%20%D0%B1%D1%8B%D1%81%D1%82%D1%80%D1%8B%D0%B9",
+        ).unwrap();
+        assert!(is_generic_auto_server(&auto_srv));
+
+        let lte_italy = links::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@46.243.142.194:443?security=reality&sni=river.rtbcdn.ru&pbk=10rVZPoOUP1TlQviIAsQ_jAROX0fRQxH0C92nq_zGQc&sid=43dcff53#%F0%9F%87%AE%F0%9F%87%B9%20LTE%20%D0%90%D0%B2%D1%82%D0%BE%20-%20%D0%98%D1%82%D0%B0%D0%BB%D0%B8%D1%8F%20%232",
+        ).unwrap();
+        assert!(!is_generic_auto_server(&lte_italy));
+
+        let estonia = links::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@185.93.33.6:443?security=reality&sni=test.ttvnw.net&pbk=10rVZPoOUP1TlQviIAsQ_jAROX0fRQxH0C92nq_zGQc&sid=43dcff53#%F0%9F%87%AA%F0%9F%87%AA%20%D0%AD%D1%81%D1%82%D0%BE%D0%BD%D0%B8%D1%8F",
+        ).unwrap();
+        assert!(!is_generic_auto_server(&estonia));
+    }
+
+    #[test]
+    fn test_protocol_links_and_singbox_check() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let core_exe = manifest_dir.join("binaries/sing-box.exe");
+        let rules_dir = manifest_dir.join("binaries/rules");
+        assert!(core_exe.exists(), "sing-box.exe must exist");
+
+        let samples = [
+            "vless://11111111-2222-3333-4444-555555555555@185.93.33.6:443?encryption=none&flow=xtls-rprx-vision&type=tcp&security=reality&fp=edge&pbk=10rVZPoOUP1TlQviIAsQ_jAROX0fRQxH0C92nq_zGQc&sid=43dcff53849b81e6&sni=www.microsoft.com#RealityTCP",
+            "vless://11111111-2222-3333-4444-555555555555@2.27.143.28:443?encryption=none&type=grpc&serviceName=v1.segment.test%3Dabc&mode=gun&security=tls&fp=qq&sni=example.com&pcs=4D%3A89%3A46#GrpcPin",
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fws%3Fed%3D2048&host=cdn.example.com&flow=xtls-rprx-vision&security=tls&fp=weirdfp#WsEarlyData",
+            "hysteria2://secretpass@139.28.212.5:30443?sni=hy.quattro-tech.ru&alpn=h3&obfs=salamander&obfs-password=5ufHeSMNZOCvfEJb&mport=30000-40000&insecure=0#Hy2Hop",
+        ];
+
+        let tmp = std::env::temp_dir().join("sidestep-unit-check");
+        let _ = std::fs::create_dir_all(&tmp);
+        let log_p = tmp.join("core.log").to_string_lossy().into_owned();
+        let cache_p = tmp.join("cache.db").to_string_lossy().into_owned();
+        let rules_p = rules_dir.to_string_lossy().into_owned();
+
+        for (idx, link) in samples.iter().enumerate() {
+            let srv = links::parse_link(link).expect("link must parse");
+            if idx == 2 {
+                // Verify WS stripped invalid TCP flow & extracted max_early_data=2048 & normalized fp->chrome
+                assert!(srv.outbound.get("flow").is_none());
+                assert_eq!(srv.outbound["transport"]["max_early_data"], serde_json::json!(2048));
+                assert_eq!(srv.outbound["tls"]["utls"]["fingerprint"], serde_json::json!("chrome"));
+            }
+            if idx == 3 {
+                assert_eq!(srv.outbound["server_ports"], serde_json::json!(["30000:40000"]));
+            }
+            for tun_mode in [false, true] {
+                let mut settings = Settings::default();
+                settings.tun = tun_mode;
+                settings.system_proxy = !tun_mode;
+                let cfg = config::build(
+                    &srv,
+                    &settings,
+                    &model::default_rules(),
+                    &config::RuntimePaths {
+                        log: &log_p,
+                        cache: &cache_p,
+                        rules: &rules_p,
+                    },
+                );
+                let cfg_file = tmp.join(format!("cfg-{idx}-{tun_mode}.json"));
+                std::fs::write(&cfg_file, serde_json::to_vec(&cfg).unwrap()).unwrap();
+                let out = std::process::Command::new(&core_exe)
+                    .args(["check", "-c"])
+                    .arg(&cfg_file)
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "sing-box check failed on sample {idx} (tun={tun_mode}): {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_real_user_servers_and_batch_probe() {
+        let Some(appdata) = std::env::var_os("APPDATA") else { return };
+        let srv_path = PathBuf::from(appdata)
+            .join("app.sidestep.client")
+            .join("servers.json");
+        if !srv_path.exists() {
+            return;
+        }
+        let servers: Vec<Server> = store::read_json(&srv_path);
+        assert!(!servers.is_empty());
+        for s in &servers {
+            links::parse_link(&s.link).expect("every user server link must parse cleanly");
+        }
+        let rounds = select_diverse_candidates(&servers, None);
+        assert!(!rounds.is_empty() && !rounds[0].is_empty());
+
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let core_exe = manifest_dir.join("binaries/sing-box.exe");
+        let tmp = std::env::temp_dir().join("sidestep-live-probe-test");
+        let _ = std::fs::create_dir_all(&tmp);
+        let map = core::probe_servers_batch(&core_exe, &tmp, &rounds[0], true, 2800)
+            .await
+            .expect("batch probe must succeed");
+        let alive: Vec<(&String, u32)> = map
+            .iter()
+            .filter_map(|(k, v)| v.map(|ms| (k, ms)))
+            .collect();
+        println!(
+            "LIVE PROBE: tested {} diverse candidates -> {} alive! Fastest: {:?}",
+            rounds[0].len(),
+            alive.len(),
+            alive.iter().min_by_key(|&&(_, ms)| ms)
+        );
+        assert!(
+            !alive.is_empty(),
+            "at least one live server should be found in the diverse candidate batch"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

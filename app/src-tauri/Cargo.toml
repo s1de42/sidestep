@@ -1,6 +1,6 @@
 [package]
 name = "sidestep"
-version = "0.1.7"
+version = "0.1.8"
 description = "SideStep VPN client"
 edition = "2021"
 rust-version = "1.77"

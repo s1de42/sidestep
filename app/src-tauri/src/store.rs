@@ -18,6 +18,17 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Compact JSON writer for large collections (`servers.json`) — ~35% smaller
+/// and significantly faster to serialize/write than pretty-printed JSON.
+pub fn write_json_compact<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec(value)?;
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub root: PathBuf,

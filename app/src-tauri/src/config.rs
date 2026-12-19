@@ -85,7 +85,7 @@ pub fn build(server: &Server, settings: &Settings, rules: &[Rule], rt: &RuntimeP
             "type": "tun",
             "tag": "tun-in",
             "address": ["172.19.0.1/30"],
-            "mtu": 9000,
+            "mtu": 1420,
             "auto_route": true,
             "strict_route": true,
             "stack": "system"
