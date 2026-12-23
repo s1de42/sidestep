@@ -65,9 +65,7 @@ const UPDATER_LABEL = 'GitHub · s1de42/sidestep';
 const UPDATES_ENABLED = UPDATER_URL.indexOf('OWNER') === -1;
 
 let selectedId = null;
-let onlyFav = false;
-let aiOnly = false;
-let sortByPing = true;
+let sortMode = 'ping'; // 'ping' | 'order' | 'fav'
 let query = '';
 let lastState = 'off';
 let lastErrorShown = '';
@@ -593,7 +591,41 @@ function applySettings(s){
   applyTheme(S.settings.theme, true);
   applyAccent(S.settings.accent, true);
 
-  $$('[data-field]').forEach(el => {
+  async function switchNetMode(useTun){
+  if (!!S.settings.tun === !!useTun) return;
+  const patch = useTun ? { tun: true, systemProxy: false } : { tun: false, systemProxy: true };
+  const label = useTun ? 'Режим TUN: включено' : 'Системный прокси: включено';
+  try {
+    await saveSettings(patch, { toast: label });
+    if (useTun && !DEMO){
+      try {
+        const restarting = await api('relaunch_as_admin');
+        if (restarting){
+          toast('Перезапуск с правами администратора…');
+          return;
+        }
+      } catch (err){
+        await saveSettings({ tun: false, systemProxy: true }).catch(() => {});
+        toast(errText(err));
+        return;
+      }
+    }
+    if (S.connection.state === 'on'){
+      toast('Изменение применится после переподключения');
+    }
+  } catch (_) {}
+}
+
+const netModeSegEl = $('#netModeSeg');
+if (netModeSegEl){
+  netModeSegEl.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-net]');
+    if (!b) return;
+    switchNetMode(b.dataset.net === 'tun');
+  });
+}
+
+$$('[data-field]').forEach(el => {
     const key = el.dataset.field;
     if (!(key in S.settings)) return;
     if (el.type === 'checkbox') el.checked = !!S.settings[key];
@@ -605,6 +637,12 @@ function applySettings(s){
   if (dns) dns.value = S.settings.dns;
 
   $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.settings.mode));
+  const netSeg = $('#netModeSeg');
+  if (netSeg){
+    const netMode = S.settings.tun ? 'tun' : 'proxy';
+    netSeg.dataset.netMode = netMode;
+    $$('button', netSeg).forEach(b => b.classList.toggle('on', b.dataset.net === netMode));
+  }
   const mh = $('#modeHint');
   if (mh) mh.innerHTML = MODE_HINTS[S.settings.mode] || MODE_HINTS.rules;
 
@@ -619,7 +657,7 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.8 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.9 · ' + coreLabel;
   const ac = $('#aboutCore');
   if (ac) ac.textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
@@ -642,6 +680,40 @@ async function saveSettings(patch, opts){
     toast('Не удалось сохранить настройки: ' + errText(e));
     throw e;
   }
+}
+
+async function switchNetMode(useTun){
+  if (!!S.settings.tun === !!useTun) return;
+  const patch = useTun ? { tun: true, systemProxy: false } : { tun: false, systemProxy: true };
+  const label = useTun ? 'Режим TUN: включено' : 'Системный прокси: включено';
+  try {
+    await saveSettings(patch, { toast: label });
+    if (useTun && !DEMO){
+      try {
+        const restarting = await api('relaunch_as_admin');
+        if (restarting){
+          toast('Перезапуск с правами администратора…');
+          return;
+        }
+      } catch (err){
+        await saveSettings({ tun: false, systemProxy: true }).catch(() => {});
+        toast(errText(err));
+        return;
+      }
+    }
+    if (S.connection.state === 'on'){
+      toast('Изменение применится после переподключения');
+    }
+  } catch (_) {}
+}
+
+const netModeSegEl = $('#netModeSeg');
+if (netModeSegEl){
+  netModeSegEl.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-net]');
+    if (!b) return;
+    switchNetMode(b.dataset.net === 'tun');
+  });
 }
 
 $$('[data-field]').forEach(el => {
@@ -739,7 +811,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.8 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.9 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -761,7 +833,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.8';
+  $('#updCurrent').textContent = 'v0.1.9';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -778,13 +850,13 @@ $('#updInstall').addEventListener('click', async () => {
   }
 });
 
-$$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
-  const patch = { mode: b.dataset.mode };
-  if (b.dataset.mode === 'rules' && !S.settings.tun) patch.systemProxy = true;
-  saveSettings(patch, { toast: 'Режим: ' + b.textContent.trim() }).then(() => {
-    if (S.connection.state === 'on') toast('Правила применятся после переподключения');
-  }).catch(() => {});
-}));
+  $$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+    const patch = { mode: b.dataset.mode };
+    if (b.dataset.mode === 'rules' && !S.settings.tun) patch.systemProxy = true;
+    saveSettings(patch, { toast: 'Режим: ' + b.textContent.trim() }).then(() => {
+      if (S.connection.state === 'on') toast('Правила применятся после переподключения');
+    }).catch(() => {});
+  }));
 
 /* ---------------- connection ---------------- */
 let lastConnServerId = null;
@@ -1113,13 +1185,12 @@ function filteredServers(){
   const items = [];
   for (let i = 0; i < S.servers.length; i++){
     const s = S.servers[i];
-    if (onlyFav && !s.favorite) continue;
-    if (aiOnly && !s.ai) continue;
+    if (sortMode === 'fav' && !s.favorite) continue;
     ensureServerMeta(s);
     if (q && !s._search.includes(q)) continue;
     items.push(s);
   }
-  if (sortByPing){
+  if (sortMode === 'ping' || sortMode === 'fav'){
     items.sort((a, b) => {
       if (a.ping == null && b.ping == null) return 0;
       if (a.ping == null) return 1;
@@ -1161,7 +1232,9 @@ function renderServers(){
   if (!S.servers.length){
     html = emptyHtml();
   } else if (!items.length){
-    html = '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Ничего не найдено</div>';
+    html = sortMode === 'fav' && !query.trim()
+      ? '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Нет избранных серверов — нажми ★ у нужного сервера</div>'
+      : '<div style="padding:22px;text-align:center;color:var(--dim);font-size:12px">Ничего не найдено</div>';
   } else {
     const shown = items.slice(0, srvLimit);
     html = shown.map(s => rowHtml(s, cur)).join('');
@@ -1367,20 +1440,47 @@ async function connectFastest(){
 const autoFastestEl = $('#autoFastestBtn');
 if (autoFastestEl) autoFastestEl.addEventListener('click', connectFastest);
 
-$('#sortPing').addEventListener('click', () => {
-  sortByPing = !sortByPing;
-  $('#sortPing').classList.toggle('primary', sortByPing);
-  $('#sortPing').textContent = sortByPing ? 'Сортировка: пинг' : 'Сортировка: порядок';
+const sortWrapEl = $('#sortWrap');
+const sortBtnEl = $('#sortBtn');
+const sortMenuEl = $('#sortMenu');
+const sortLabelEl = $('#sortLabel');
+const SORT_LABELS = { fav: 'Избранные', order: 'Порядок', ping: 'Пинг' };
+
+function closeSortMenu(){
+  if (!sortWrapEl) return;
+  sortWrapEl.classList.remove('open');
+  if (sortBtnEl) sortBtnEl.setAttribute('aria-expanded', 'false');
+}
+
+function setSortMode(mode){
+  sortMode = SORT_LABELS[mode] ? mode : 'ping';
+  if (sortLabelEl) sortLabelEl.textContent = 'Сортировка: ' + SORT_LABELS[sortMode];
+  if (sortMenuEl){
+    $$('.sort-opt', sortMenuEl).forEach(o => o.classList.toggle('on', o.dataset.sort === sortMode));
+  }
+  closeSortMenu();
   renderServers();
-});
+}
+
+if (sortBtnEl){
+  sortBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = sortWrapEl.classList.toggle('open');
+    sortBtnEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+}
+if (sortMenuEl){
+  sortMenuEl.addEventListener('click', (e) => {
+    const opt = e.target.closest('.sort-opt[data-sort]');
+    if (!opt) return;
+    e.stopPropagation();
+    setSortMode(opt.dataset.sort);
+  });
+}
+document.addEventListener('click', closeSortMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSortMenu(); });
 
 $('#pingAll').addEventListener('click', () => pingAll(false));
-
-$('#aiFilter').addEventListener('click', () => {
-  aiOnly = !aiOnly;
-  $('#aiFilter').classList.toggle('primary', aiOnly);
-  renderServers();
-});
 
 /* ---------------- modals ---------------- */
 function openModal(id){
