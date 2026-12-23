@@ -773,16 +773,30 @@ async fn connect_impl(
                     srv.ping = None;
                 }
             }
-            if let Ok((best_srv, best_ms)) = find_fastest_working_server(state, Some(id)).await {
-                if start_core(app, state, &best_srv.id).await.is_ok() {
-                    let _ = app.emit(
-                        "auto-failover",
-                        serde_json::json!({
-                            "id": best_srv.id,
-                            "label": server_label(&best_srv),
-                            "ping": best_ms
-                        }),
-                    );
+            stop_process(state);
+            disable_proxy(state);
+            match find_fastest_working_server(state, Some(id)).await {
+                Ok((best_srv, best_ms)) => {
+                    if start_core(app, state, &best_srv.id).await.is_ok() {
+                        let _ = app.emit(
+                            "auto-failover",
+                            serde_json::json!({
+                                "id": best_srv.id,
+                                "label": server_label(&best_srv),
+                                "ping": best_ms
+                            }),
+                        );
+                    }
+                }
+                Err(err) => {
+                    let out = {
+                        let mut conn = state.conn.lock().unwrap();
+                        conn.state = "error".into();
+                        conn.error = Some(err.clone());
+                        conn.clone()
+                    };
+                    let _ = app.emit("connection-changed", out);
+                    return Err(err);
                 }
             }
         }
@@ -796,9 +810,15 @@ async fn connect_fastest(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Connection, String> {
+    stop_process(&state);
+    disable_proxy(&state);
     {
         let mut conn = state.conn.lock().unwrap();
         conn.state = "connecting".into();
+        conn.server_id = None;
+        conn.since = None;
+        conn.down = 0;
+        conn.up = 0;
         conn.error = None;
         let _ = app.emit("connection-changed", conn.clone());
     }

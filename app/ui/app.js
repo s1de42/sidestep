@@ -535,14 +535,59 @@ async function demoApi(cmd, a){
 }
 
 /* ---------------- navigation ---------------- */
+function syncTopNavGlider(){
+  const nav = $('#topNav');
+  const glider = $('#topNavGlider');
+  if (!nav || !glider) return;
+  const active = $('.nav-btn.active', nav);
+  if (!active){ glider.style.opacity = '0'; return; }
+  glider.style.opacity = '1';
+  glider.style.width = active.offsetWidth + 'px';
+  glider.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+}
+
+function syncTopHud(){
+  const modeEl = $('#topHudMode');
+  const valEl = $('#topHudVal');
+  if (modeEl){
+    const m = S.settings && S.settings.tun ? 'TUN' : 'PROXY';
+    if (modeEl.textContent !== m) modeEl.textContent = m;
+  }
+  if (!valEl) return;
+  const st = (S.connection && S.connection.state) || 'off';
+  let txt = 'STANDBY';
+  if (st === 'connecting') txt = 'HANDSHAKE…';
+  else if (st === 'error') txt = 'FAULT';
+  else if (st === 'on'){
+    txt = `↓${speeds.down.toFixed(1)} ↑${speeds.up.toFixed(1)} Мб/с`;
+  }
+  if (valEl.textContent !== txt) valEl.textContent = txt;
+}
+
 function go(page){
   $$('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
   $('.content').scrollTop = 0;
   hideTip();
+  syncTopNavGlider();
 }
 $$('.nav-btn[data-page]').forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
 $$('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
+$('#topHud')?.addEventListener('click', () => {
+  const onConnect = $('#page-connect')?.classList.contains('active');
+  if (!onConnect) go('connect');
+  else openTraffic();
+});
+window.addEventListener('keydown', (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === '1'){ e.preventDefault(); go('connect'); }
+  else if (e.key === '2'){ e.preventDefault(); go('rules'); }
+  else if (e.key === '3'){ e.preventDefault(); go('settings'); }
+});
+if (window.ResizeObserver && $('#topNav')){
+  new ResizeObserver(() => syncTopNavGlider()).observe($('#topNav'));
+}
+requestAnimationFrame(syncTopNavGlider);
 
 /* ---------------- theme / accent ---------------- */
 const mqLight = window.matchMedia('(prefers-color-scheme: light)');
@@ -591,41 +636,7 @@ function applySettings(s){
   applyTheme(S.settings.theme, true);
   applyAccent(S.settings.accent, true);
 
-  async function switchNetMode(useTun){
-  if (!!S.settings.tun === !!useTun) return;
-  const patch = useTun ? { tun: true, systemProxy: false } : { tun: false, systemProxy: true };
-  const label = useTun ? 'Режим TUN: включено' : 'Системный прокси: включено';
-  try {
-    await saveSettings(patch, { toast: label });
-    if (useTun && !DEMO){
-      try {
-        const restarting = await api('relaunch_as_admin');
-        if (restarting){
-          toast('Перезапуск с правами администратора…');
-          return;
-        }
-      } catch (err){
-        await saveSettings({ tun: false, systemProxy: true }).catch(() => {});
-        toast(errText(err));
-        return;
-      }
-    }
-    if (S.connection.state === 'on'){
-      toast('Изменение применится после переподключения');
-    }
-  } catch (_) {}
-}
-
-const netModeSegEl = $('#netModeSeg');
-if (netModeSegEl){
-  netModeSegEl.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-net]');
-    if (!b) return;
-    switchNetMode(b.dataset.net === 'tun');
-  });
-}
-
-$$('[data-field]').forEach(el => {
+  $$('[data-field]').forEach(el => {
     const key = el.dataset.field;
     if (!(key in S.settings)) return;
     if (el.type === 'checkbox') el.checked = !!S.settings[key];
@@ -657,7 +668,9 @@ $$('[data-field]').forEach(el => {
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.9 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.10 · ' + coreLabel;
+  syncTopHud();
+  requestAnimationFrame(syncTopNavGlider);
   const ac = $('#aboutCore');
   if (ac) ac.textContent = 'Рабочая версия · ' + coreLabel + ' · Windows';
   const updSource = $('#updSource');
@@ -811,7 +824,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.9 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.10 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -833,7 +846,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.9';
+  $('#updCurrent').textContent = 'v0.1.10';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
@@ -954,6 +967,7 @@ function renderConnection(conn){
     renderServers();
   }
   sendTrafficState();
+  syncTopHud();
 }
 
 let trafficZeroed = false;
@@ -1001,6 +1015,7 @@ function updateTraffic(conn){
   if (!document.hidden){
     drawSpark();
     if (window.asciiTerm) asciiTerm.traffic(speeds.down, chartHistory);
+    syncTopHud();
   }
 }
 
@@ -1166,8 +1181,8 @@ async function openTraffic(){
     toast('Не удалось открыть окно трафика: ' + errText(e));
   }
 }
-$('#openTraffic').addEventListener('click', openTraffic);
-$('#openTraffic2').addEventListener('click', openTraffic);
+$('#openTraffic')?.addEventListener('click', openTraffic);
+$('#openTraffic2')?.addEventListener('click', openTraffic);
 trafficChannel = new BroadcastChannel('sidestep-traffic');
 
 /* ---------------- servers ---------------- */
@@ -1413,7 +1428,7 @@ async function connectFastest(){
   const btn = $('#autoFastestBtn');
   busy = true;
   if (btn){ btn.disabled = true; btn.textContent = 'Авто…'; }
-  S.connection = { ...S.connection, state: 'connecting', error: null };
+  S.connection = { ...S.connection, state: 'connecting', serverId: null, error: null };
   renderConnection(S.connection);
   toast('Ищем самый быстрый рабочий сервер…');
   try {
@@ -2044,6 +2059,18 @@ async function boot(){
     setTimeout(() => {
       if (S.connection.state === 'off') doConnect(S.settings.lastServer);
     }, 900);
+  }
+
+  if (UPDATES_ENABLED && !DEMO){
+    setTimeout(async () => {
+      try {
+        const version = await api('check_update');
+        if (version){
+          toast('Вышла новая сборка v' + version + ' — можно обновиться');
+          openUpdater(version);
+        }
+      } catch (_) {}
+    }, 2200);
   }
 }
 
