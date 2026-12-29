@@ -1220,8 +1220,10 @@ fn apply_glass(window: &tauri::WebviewWindow, enabled: bool) {
 }
 
 /// Open (or focus) the separate traffic window (created lazily to save ~80 MB RAM).
+/// Must be `async` so `WebviewWindowBuilder::build()` does not run synchronously on
+/// the Windows WebView2 UI thread and deadlock the message loop.
 #[tauri::command]
-fn open_traffic_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_traffic_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("traffic") {
         window.show().map_err(|e| e.to_string())?;
         let _ = window.set_focus();
@@ -1235,6 +1237,7 @@ fn open_traffic_window(app: tauri::AppHandle) -> Result<(), String> {
     .title("SideStep — трафик")
     .inner_size(860.0, 600.0)
     .min_inner_size(560.0, 420.0)
+    .background_color(tauri::window::Color(0, 0, 0, 255))
     .decorations(false)
     .resizable(true)
     .center()
@@ -1770,14 +1773,12 @@ fn main() {
             std::mem::forget(tray);
 
             if std::env::args().any(|a| a == "--open-traffic") {
-                if let Err(err) = open_traffic_window(app.handle().clone()) {
-                    eprintln!("traffic window: {err}");
-                }
-                // The window is created hidden by the config; give the webview
-                // a moment to initialise before forcing it on screen.
                 let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = open_traffic_window(handle.clone()).await {
+                        eprintln!("traffic window: {err}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
                     if let Some(window) = handle.get_webview_window("traffic") {
                         let shown = window.show();
                         let _ = window.set_focus();

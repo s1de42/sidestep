@@ -668,7 +668,7 @@ function applySettings(s){
   if (/^sing-box$/i.test(short)) short = '';
   const coreLabel = short ? 'sing-box ' + short : 'sing-box';
   const vp = $('#verPill');
-  if (vp) vp.textContent = 'v0.1.10 · ' + coreLabel;
+  if (vp) vp.textContent = 'v0.1.11 · ' + coreLabel;
   syncTopHud();
   requestAnimationFrame(syncTopNavGlider);
   const ac = $('#aboutCore');
@@ -824,7 +824,7 @@ $('#checkUpdates').addEventListener('click', async () => {
     if (!UPDATES_ENABLED || DEMO){
       await sleep(800);
       const short = (S.coreVersion || 'sing-box').replace(/^sing-box\s*(version\s*)?/i, '').trim() || 'sing-box';
-      toast('SideStep 0.1.10 · sing-box ' + short + ' — актуально');
+      toast('SideStep 0.1.11 · sing-box ' + short + ' — актуально');
       return;
     }
     const version = await api('check_update');
@@ -846,7 +846,7 @@ let pendingVersion = null;
 function openUpdater(version){
   pendingVersion = version;
   $('#updVersion').textContent = 'v' + version;
-  $('#updCurrent').textContent = 'v0.1.10';
+  $('#updCurrent').textContent = 'v0.1.11';
   $('#updNotes').textContent = 'Скачается новая версия с GitHub, установится и SideStep перезапустится. Твои серверы, правила и настройки сохранятся.';
   openModal('updateModal');
 }
